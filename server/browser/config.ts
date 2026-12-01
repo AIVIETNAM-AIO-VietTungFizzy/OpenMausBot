@@ -18,6 +18,18 @@ export function isValidCdpTarget(value: unknown): value is string {
 
 export type BrowserEngineKind = "agent-browser" | "chrome";
 
+/** The companion Chrome extension, "My Chrome (Extension)". Config only, never env. A release that does not know this key
+ * drops it and treats the listed profiles as built-in browser profiles: run the rollback check before going back to one. */
+export const browserExtensionConfigSchema = z.object({
+  /** An operator switch, not a security boundary: off unless true. */
+  enabled: z.boolean().optional(),
+  /** The Chrome extension ids whose links this server answers. */
+  allowedExtensionIds: z.array(z.string().regex(/^[a-p]{32}$/u)).max(4).optional(),
+  /** Ids of the browser profiles that mean "a tab I allow in my own Chrome". Such a profile never opens a browser here. */
+  profiles: z.array(z.string().min(1).max(200)).max(20).optional(),
+});
+export type BrowserExtensionConfig = z.output<typeof browserExtensionConfigSchema>;
+
 /** `attachCdpUrl`: a running Chrome that My Chrome profiles attach to. Config only, never env: the ambient environment must not redirect a bot's browser. */
 export const browserEngineConfigSchema = z.object({
   attachCdpUrl: z.string().trim().max(2048).refine((value) => value === "" || isValidCdpTarget(value),
@@ -33,6 +45,7 @@ export const browserEngineConfigSchema = z.object({
   cloudDisplay: z.boolean().optional(),
   /** The user agent the desktop pane presents: Electron's own ("native", the default) or without its Electron token ("cleaned"). */
   paneIdentity: z.enum(["native", "cleaned"]).optional(),
+  extension: browserExtensionConfigSchema.optional(),
 });
 
 export interface BrowserEngineConfig {
@@ -43,6 +56,7 @@ export interface BrowserEngineConfig {
   surface?: "stream" | "pane";
   cloudDisplay?: boolean;
   paneIdentity?: "native" | "cleaned";
+  extension?: BrowserExtensionConfig;
 }
 
 export function browserEngineKind(cfg: { browserEngine?: BrowserEngineConfig }): BrowserEngineKind {
@@ -57,4 +71,26 @@ export function browserPaneWanted(cfg: { browserEngine?: BrowserEngineConfig }):
 /** The bots' browsers should run on a display a person sees: asked for in config, on the new engine, on a server. */
 export function cloudDisplayWanted(cfg: { browserEngine?: BrowserEngineConfig }, host: "desktop" | "server" | "container", platform: NodeJS.Platform = process.platform): boolean {
   return cfg.browserEngine?.cloudDisplay === true && browserEngineKind(cfg) === "chrome" && host !== "desktop" && platform === "linux";
+}
+
+type ExtensionSettings = { browserEngine?: BrowserEngineConfig; browserProfiles?: ReadonlyArray<{ id: string }> };
+
+export function extensionEnabled(cfg: ExtensionSettings): boolean {
+  return cfg.browserEngine?.extension?.enabled === true;
+}
+
+/** Security invariant: this does not read the switch, or whether the profile still exists. A profile listed for the
+ * extension is never anything else, so turning the feature off refuses its bots a browser instead of opening one here. */
+export function isExtensionProfile(cfg: ExtensionSettings, profileId: string | null | undefined): boolean {
+  return typeof profileId === "string" && profileId !== "" && (cfg.browserEngine?.extension?.profiles ?? []).includes(profileId);
+}
+
+/** The setting as Settings shows it: listed ids that name no browser profile are left out. */
+export function extensionConfig(cfg: ExtensionSettings): { enabled: boolean; allowedExtensionIds: string[]; profiles: string[] } {
+  const known = new Set((cfg.browserProfiles ?? []).map((profile) => profile.id));
+  return {
+    enabled: extensionEnabled(cfg),
+    allowedExtensionIds: [...(cfg.browserEngine?.extension?.allowedExtensionIds ?? [])],
+    profiles: (cfg.browserEngine?.extension?.profiles ?? []).filter((id) => known.has(id)),
+  };
 }

@@ -16,7 +16,7 @@ import { createBrowserInputLog } from "./input-log.ts";
 import type { Backend } from "./backends.ts";
 import { PaneBackend } from "./pane/backend.ts";
 import { PaneLink } from "./pane/link.ts";
-import { backendFor, CHROME_ENGINE, ChromeEngine, chromeTarget, LiveRouter, profileKey, RuntimeRouter, type RuntimeRouterOptions } from "./engines.ts";
+import { backendFor, CHROME_ENGINE, ChromeEngine, chromeTarget, EXTENSION_ENGINE, extensionTarget, LiveRouter, profileKey, RuntimeRouter, type RuntimeRouterOptions } from "./engines.ts";
 
 const AGENT_BROWSER = { command: "/opt/agent-browser", args: ["--session", "s"], env: { AGENT_BROWSER_SESSION: "s" } };
 const CHROME = { command: CHROME_ENGINE, args: ["bot:a"], env: {} };
@@ -454,5 +454,62 @@ describe("where a bot's browser shows: a desktop pane, a private display, or pic
     expect(surfaceOf({ host: "container", cloudDisplay: false })).toBe("pictures");
     // A server has no app to host a pane, so the pane setting on it changes nothing.
     expect(surfaceOf({ host: "container", cloudDisplay: true, pane: { available: false, wanted: true } })).toBe("display");
+  });
+});
+
+describe("a tab in the person's own Chrome, through the companion extension", () => {
+  const EXTENSION = { command: EXTENSION_ENGINE, args: ["mine"], env: {} };
+  const neverReached = (e: ReturnType<typeof engines>) => {
+    for (const engine of [e.old.agentRpc, e.chrome.service.agentRpc, e.old.previewFrame, e.chrome.service.previewFrame, e.old.withSecretInput, e.chrome.service.withSecretInput, e.old.closeIfIdle, e.oldLive.open, e.chrome.live.open, e.chrome.stream.open, e.chrome.desktop.open]) {
+      expect(engine).not.toHaveBeenCalled();
+    }
+  };
+
+  it("is named by its spec alone", () => {
+    expect(extensionTarget("s", EXTENSION)).toEqual({ session: "s", profileId: "mine" });
+    expect(extensionTarget("s", CHROME)).toBeNull();
+    expect(extensionTarget("s", AGENT_BROWSER)).toBeNull();
+    expect(chromeTarget("s", EXTENSION)).toBeNull();
+  });
+
+  it("sends every tool call to the extension's own runtime, with the caller's step context, and to neither engine", async () => {
+    const extension = { agentRpc: vi.fn(async () => "extension") };
+    const refusal = vi.fn(() => "refused by a hook meant for the other engines");
+    const room = vi.fn(async () => "no room"), afterClaim = vi.fn(() => "refused after claim"), annotate = vi.fn(), afterCall = vi.fn(), failedCall = vi.fn(async () => {});
+    const e = engines({ extension, refusal, room, afterClaim, annotate, afterCall, failedCall });
+    const beforeDispatch = vi.fn();
+    const ctx = { botId: "bot-a", botName: "A", threadId: "t1", generation: "gen1", turnId: () => null, record: false };
+    expect(await e.runtime.agentRpc("s", EXTENSION, "tools/call", { name: "agent_browser_click", arguments: { ref: "s1e1" } }, beforeDispatch, ctx)).toBe("extension");
+    expect(extension.agentRpc).toHaveBeenCalledWith({ session: "s", profileId: "mine" }, "tools/call", { name: "agent_browser_click", arguments: { ref: "s1e1" } }, beforeDispatch, ctx);
+    expect(await e.runtime.agentRpc("s", EXTENSION, "tools/list", {})).toBe("extension");
+    for (const hook of [refusal, room, afterClaim, annotate, afterCall, failedCall]) expect(hook).not.toHaveBeenCalled();
+    neverReached(e);
+  });
+
+  it("refuses every tool call when no extension runtime is wired, and never falls back to an engine", async () => {
+    const e = engines();
+    const answer = await e.runtime.agentRpc("s", EXTENSION, "tools/call", { name: "agent_browser_snapshot" }) as { isError: boolean; content: Array<{ text: string }> };
+    expect(answer.isError).toBe(true);
+    expect(answer.content[0]!.text).toContain("Do not use another browser");
+    expect(await e.runtime.agentRpc("s", EXTENSION, "tools/list", {})).toEqual({ tools: [] });
+    neverReached(e);
+  });
+
+  it("has no preview, no login fill, no idle close and no live view on either engine", async () => {
+    const e = engines();
+    await expect(e.runtime.previewFrame("s", async () => "captured", EXTENSION)).rejects.toThrow(/person's own Chrome/u);
+    const fill = vi.fn(async () => ({ ok: true, text: "filled" }));
+    expect(await e.runtime.withSecretInput("s", EXTENSION, fill)).toMatchObject({ ok: false });
+    expect(fill).not.toHaveBeenCalled();
+    expect(await e.runtime.closeIfIdle("s", 1, EXTENSION)).toBe(false);
+    expect(await e.runtime.closeUnused("s", EXTENSION)).toBe(false);
+    await expect(e.live.open({ session: "s", spec: EXTENSION } as never)).rejects.toThrow(/person's own Chrome/u);
+    expect(e.live.desktop({ session: "s", spec: EXTENSION } as never)).toBe(false);
+    expect(e.live.stream({ session: "s", spec: EXTENSION } as never)).toBe(false);
+    expect(e.live.fileChooserOffered({ session: "s", spec: EXTENSION }, "owner", "c")).toBe(false);
+    expect(await e.live.answerFileChooser({ session: "s", spec: EXTENSION }, "owner", "c", [])).toBe(false);
+    expect(e.live.hold({ session: "s", spec: EXTENSION }, "t1", true)).toBeNull();
+    expect(e.live.download({ session: "s", spec: EXTENSION }, "d1")).toBeUndefined();
+    neverReached(e);
   });
 });

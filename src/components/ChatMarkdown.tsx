@@ -228,7 +228,8 @@ export function MermaidDiagram({ code }: MermaidDiagramProps) {
   const [skinEpoch, setSkinEpoch] = useState(0);
   const [svg, setSvg] = useState<string | null>(() =>
     mermaidCache.get(mermaidKey(mermaidScheme(typeof document === "undefined" ? null : document.documentElement), code)) ?? null);
-  const markup = useMemo(() => (svg ? { __html: svg } : null), [svg]);
+  // Security invariant: a diagram never carries the marks of the browser Pair dialog, which the extension reads.
+  const markup = useMemo(() => (svg ? { __html: svg.replace(/\sdata-browser-device[\w-]*\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/giu, "") } : null), [svg]);
   const [error, setError] = useState<string | null>(null);
   const [showSource, setShowSource] = useState(false);
   const { state: copied, copy } = useCopyFeedback(code);

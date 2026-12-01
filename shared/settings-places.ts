@@ -35,6 +35,7 @@ export const SETTINGS_PLACES = [
   {"id":"page:general","path":"Settings → General","words":["general","language","typing","send","enter","notifications","sounds","startup","login","analytics","privacy","talk"],"advanced":true},
   {"id":"page:appearance","path":"Settings → Appearance","words":["appearance","theme","skin","looks","dark mode","light mode","font","chat width","layout","threads","pins"]},
   {"id":"add-device","path":"Settings → Devices → Add a device","words":["add a device","add device","new device","add a computer","add a server","add a phone","connect a device"]},
+  {"id":"browser-devices","path":"Settings → Devices → My Chrome (Extension)","words":["chrome extension","my chrome","pair chrome","companion extension","browser devices"]},
   {"id":"private-network","path":"Settings → Devices → Private network","words":["tailscale","tailnet","private network","vpn"],"only":"the desktop app, on this computer's own page"},
   {"id":"pair","path":"Settings → Devices → Phones and tablets → Add a phone","words":["phone","pair","pairing","qr","iphone","android","this server","pair a device","connect your phone","code","mobile","tablet","companion","get the phone app"]},
   {"id":"paired","path":"Settings → Devices → Phones and tablets","words":["paired","phones","remove","revoke","pair again"]},

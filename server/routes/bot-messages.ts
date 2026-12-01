@@ -38,6 +38,7 @@ import { followupFacts, helperFollowup, helperFollowupBody, mayFollowUp } from "
 import type { UsageTrigger } from "../usage-ledger.ts";
 import { forgetSendingSession, noteSendingSession } from "../sending-sessions.ts";
 import { ownWindowSendStarting } from "../own-window-sends.ts";
+import { inTypedSend } from "../typed-send-scope.ts";
 import { noteTypedSend } from "../typed-sends.ts";
 import { engineSessionOutdated, startFresh } from "../fresh-start.ts";
 import { parseMentionPicks } from "../../shared/room-mentions.ts";
@@ -379,11 +380,13 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
       if (pressKey) pressesInFlight.set(pressKey, sendId);
       const ownWindowSettled = ownWindowSend ? ownWindowSendStarting(threadId, sendId, text) : undefined;
       try {
-        const receipt = await acceptDirectSend({
+        // Only a signed-in session's own typed words: what this request stores of them is that session's line.
+        const typed = auth.kind === "session" && sendId && !guarded && !press && !appSent ? { session: auth.session.id, threadId, sendId, text } : null;
+        const receipt = await inTypedSend(typed, () => acceptDirectSend({
           botId: bot.id, threadId, text, sendId, replyTo, sender, trigger, dataContext, ...(app ? { app } : {}),
           personPresent, admin: owners.admin(auth), ...(followUp ? { followUp } : {}),
           ...(mentions?.length && !press && !appSent ? { mentions } : {}),
-        }, guardedStart);
+        }, guardedStart));
         ownWindowSettled?.(true);
         press?.settle("queueId" in receipt ? receipt.queueId : undefined);
         appContext?.deliver();

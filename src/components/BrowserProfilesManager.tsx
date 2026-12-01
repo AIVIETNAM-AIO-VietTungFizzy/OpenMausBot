@@ -24,6 +24,10 @@ export function BrowserProfilesManager({ bot, onProfileChanged, disabled = false
   const myChrome = state.config?.browserEngine?.myChrome === true;
   const myChromeOn = state.config?.browserEngine?.myChromeOn;
   const myChromeLendable = state.config?.browserEngine?.myChromeLendable === true;
+  const extension = state.config?.browserEngine?.extension;
+  /** The profile means a tab the person allows in their own Chrome through the companion extension. */
+  const isExtension = (profile: BrowserProfile | undefined) => profile !== undefined && extension?.profiles.includes(profile.id) === true;
+  const browserValue = (profile: BrowserProfile) => isExtension(profile) ? "extension" : profile.browser ?? "";
   const bots = state.bots ?? [];
   const currentBot = bot ? bots.find((candidate) => candidate.id === bot.id) ?? bot : undefined;
   const [canManage, setCanManage] = useState<boolean | null>(null);
@@ -118,11 +122,21 @@ export function BrowserProfilesManager({ bot, onProfileChanged, disabled = false
   };
 
   const setBrowser = async (profile: BrowserProfile, browser: string) => {
-    if (locked || (profile.browser ?? "") === browser) return;
+    if (locked || browserValue(profile) === browser) return;
     setBusy(true);
     setError("");
     try {
-      await save(profiles.map((candidate) => candidate.id === profile.id ? { ...candidate, browser: browser === "chrome" ? "chrome" : undefined } : candidate));
+      if (isExtension(profile) !== (browser === "extension")) {
+        // The server decides: it refuses to take a profile off the extension while a bot still uses it.
+        await api("/api/browser-devices/profiles", { method: "POST", body: JSON.stringify({ profileId: profile.id, extension: browser === "extension" }) });
+        const config: ConfigStatus = await api("/api/config");
+        dispatch({ type: "configStatus", config });
+      }
+      if (browser !== "extension" && (profile.browser ?? "") !== browser) {
+        await save(profiles.map((candidate) => candidate.id === profile.id ? { ...candidate, browser: browser === "chrome" ? "chrome" : undefined } : candidate));
+      }
+    } catch (cause) {
+      await failed(cause);
     } finally {
       setBusy(false);
     }
@@ -162,6 +176,10 @@ export function BrowserProfilesManager({ bot, onProfileChanged, disabled = false
     {myChromeOn && <p className="text-[11px] leading-relaxed text-ink-secondary">{t("settings.profiles.myChromeLent", { name: myChromeOn.name, device: computerDeviceText(myChromeOn.device) })}</p>}
     {myChromeOn?.online === false && <p className="text-[11px] leading-relaxed text-ink-secondary">{t("settings.profiles.myChromeLentOffline", { name: myChromeOn.name })}</p>}
   </>;
+  const extensionNote = <p className="text-[12px] leading-4 text-ink-secondary">{t(extension?.enabled ? "settings.profiles.extensionHint" : "settings.profiles.extensionOff")}</p>;
+  // Offered while the feature is on; still shown, to be changed away from, for a profile listed before it was turned off.
+  const extensionOption = (profile: BrowserProfile) => (extension?.enabled || isExtension(profile))
+    ? <option value="extension" disabled={!extension?.enabled}>{t("settings.profiles.extension")}</option> : null;
   if (settingsLook && !currentBot) {
     return (
       <SettingsGroup label={t("settings.profiles.title")} block="profiles"
@@ -183,12 +201,13 @@ export function BrowserProfilesManager({ bot, onProfileChanged, disabled = false
               <SettingRow key={profile.id} title={profile.name} subtitle={users.length ? t("settings.profiles.usedBy", { names: users.join(", ") }) : t("settings.profiles.notInUse")}
                 message={<span className="flex flex-col gap-2 pt-1">
                   <span className="flex items-center gap-2">{t("settings.profiles.browserLabel")}
-                    <Select size="sm" value={profile.browser ?? ""} disabled={locked} onChange={(event) => void setBrowser(profile, event.target.value)} aria-label={t("settings.profiles.browserLabel")}>
+                    <Select size="sm" value={browserValue(profile)} disabled={locked} onChange={(event) => void setBrowser(profile, event.target.value)} aria-label={t("settings.profiles.browserLabel")}>
                       <option value="">{t("settings.profiles.builtIn")}</option>
                       <option value="chrome" disabled={!myChrome}>{t("settings.profiles.myChrome")}</option>
+                      {extensionOption(profile)}
                     </Select>
                   </span>
-                  {chrome ? chromeNote : <SignedInSites target={{ profile: profile.id }} sharedBy={users} disabled={locked} />}
+                  {isExtension(profile) ? extensionNote : chrome ? chromeNote : <SignedInSites target={{ profile: profile.id }} sharedBy={users} disabled={locked} />}
                 </span>}>
                 <button type="button" disabled={locked} onClick={() => { setRenaming({ id: profile.id, name: profile.name }); setError(""); }} className="settings-quiet cursor-pointer">{t("settings.profiles.rename")}</button>
                 <button type="button" onClick={() => void remove(profile)} disabled={locked || Boolean(blocked)} title={blocked ?? t("settings.profiles.deleteTitle")} aria-label={`${t("common.delete")} ${profile.name}`} data-danger="" className="settings-quiet cursor-pointer">{t("common.delete")}</button>
@@ -236,7 +255,7 @@ export function BrowserProfilesManager({ bot, onProfileChanged, disabled = false
           <p className="text-[11px] leading-relaxed text-ink-secondary">
             {currentBot.busy ? t("settings.profiles.stopToSwitch") : selected === "guest" ? t("settings.profiles.temporaryHint") : t("settings.profiles.sharedHint")}
           </p>
-          {usesMyChrome(selectedProfile) ? <>
+          {isExtension(selectedProfile) ? extensionNote : usesMyChrome(selectedProfile) ? <>
             {chromeNote}
             {!myChrome && <p className="text-[11px] leading-relaxed text-ink-secondary">{t("settings.profiles.myChromeShare")}</p>}
           </>
@@ -282,12 +301,13 @@ export function BrowserProfilesManager({ bot, onProfileChanged, disabled = false
                   <div className="flex min-w-0 flex-col gap-2 pl-6 pt-1">
                     <label className="flex items-center gap-2 text-[12px] text-ink-secondary">
                       {t("settings.profiles.browserLabel")}
-                      <Select size="sm" value={profile.browser ?? ""} disabled={locked} onChange={(event) => void setBrowser(profile, event.target.value)}>
+                      <Select size="sm" value={browserValue(profile)} disabled={locked} onChange={(event) => void setBrowser(profile, event.target.value)}>
                         <option value="">{t("settings.profiles.builtIn")}</option>
                         <option value="chrome" disabled={!myChrome}>{t("settings.profiles.myChrome")}</option>
+                        {extensionOption(profile)}
                       </Select>
                     </label>
-                    {chrome ? chromeNote : <SignedInSites target={{ profile: profile.id }} sharedBy={users} disabled={locked} />}
+                    {isExtension(profile) ? extensionNote : chrome ? chromeNote : <SignedInSites target={{ profile: profile.id }} sharedBy={users} disabled={locked} />}
                   </div>
                 </div>
               );

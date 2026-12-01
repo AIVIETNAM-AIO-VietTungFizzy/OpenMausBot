@@ -1,0 +1,42 @@
+{
+  "manifest_version": 3,
+  "name": "OpenMausBot: My Chrome",
+  "short_name": "OpenMausBot",
+  "version": "0.1.0",
+  "description": "Lets a bot on your own OpenMausBot server act in one tab you allow, on a site you approved, while you watch. You can stop it at any time.",
+  "minimum_chrome_version": "125",
+  "incognito": "not_allowed",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA32P1FtgKMTNiIO3SxNZns2ajnQRrVQG9c+W+7u3kadCCsLHc/FCJa4ybYooG7z1Ano+d8xzqgrzzvbXy1Xa5Rzlm4KGjvy3cbsV/K4M71UOU5TbvZug5N2cTUSqyI3n5M82CTQd+NJrdbff5gOztcZ/HOGzLGTX2VVU2QWHkMRsKq2IvUxcaeHKEnFEhlVFhvS8gUx29aTKPky2DCdx/8JO8VIbgG2pV4MMR4KhQnFbukXtHnD2UPS+zWzXMMciDH3GOw0kgJtxu6/Hk4BmoXUPj25ousrR24DCai9hKJewdEEBDd3lniVuHjE4rvrrgluBU12NoDgWYsh3bRcES2wIDAQAB",
+  "permissions": [
+    "debugger",
+    "storage",
+    "alarms",
+    "activeTab",
+    "scripting"
+  ],
+  "background": {
+    "service_worker": "sw.js"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "OpenMausBot"
+  },
+  "options_ui": {
+    "page": "options.html",
+    "open_in_tab": true
+  },
+  "commands": {
+    "stop-all": {
+      "suggested_key": {
+        "default": "Alt+Shift+S"
+      },
+      "description": "Stop every bot acting in this browser"
+    }
+  },
+  "externally_connectable": {
+    "ids": []
+  },
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'; object-src 'none'; base-uri 'none'"
+  }
+}

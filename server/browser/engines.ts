@@ -31,7 +31,23 @@ import { StreamV2, type StreamRequest } from "./viewers/stream-v2.ts";
 /** A spec's command when the new engine runs the session; its one argument is the profile key. */
 export const CHROME_ENGINE = "omb-cdp";
 
+/** A spec's command when the session is a tab the person allows in their own Chrome, through the companion extension;
+ * its one argument is the browser profile's id. Security: such a spec never reaches agent-browser or the Chrome engine. */
+export const EXTENSION_ENGINE = "omb-extension";
+
 type Spec = Pick<BrowserSpawnSpec, "command" | "env"> & { args?: readonly string[] };
+
+export function extensionTarget(session: string, spec: { command: string; args?: readonly string[] } | undefined): { session: string; profileId: string } | null {
+  return spec?.command === EXTENSION_ENGINE ? { session, profileId: spec.args?.[0] ?? "" } : null;
+}
+
+/** What answers the browser tools for an extension profile. */
+export interface ExtensionTools {
+  agentRpc(target: { session: string; profileId: string }, method: "tools/list" | "tools/call", params: unknown, beforeDispatch?: () => void, ctx?: StepContext): Promise<unknown>;
+}
+
+const NO_EXTENSION = "My Chrome (Extension) is not available on this server. Do not use another browser or another way to reach the page.";
+const NOT_ON_EXTENSION = "This is not available for a tab in the person's own Chrome.";
 
 export function chromeTarget(session: string, spec: { command: string; args?: readonly string[] } | undefined): BrowserTarget | null {
   const key = spec?.command === CHROME_ENGINE ? spec.args?.[0] : undefined;
@@ -263,6 +279,8 @@ export interface RuntimeRouterOptions {
   inputLog?: BrowserInputLog;
   /** A tool call that failed or threw, awaited before its answer: the session's host may check where its browser runs. */
   failedCall?(session: string, spec: BrowserSpawnSpec): Promise<void>;
+  /** Answers every tool call of an extension profile. Without it such a call is refused. */
+  extension?: ExtensionTools;
 }
 
 const resultText = (result: unknown): string => {
@@ -285,9 +303,11 @@ export class RuntimeRouter {
   readonly #afterCall: RuntimeRouterOptions["afterCall"];
   readonly #log: BrowserInputLog;
   readonly #failedCall: RuntimeRouterOptions["failedCall"];
+  readonly #extension: RuntimeRouterOptions["extension"];
 
   constructor(old: BrowserRuntime, chrome: ChromeEngine, options: RuntimeRouterOptions = {}) {
     this.#failedCall = options.failedCall;
+    this.#extension = options.extension;
     this.#log = options.inputLog ?? browserInputLog;
     this.#old = old;
     this.#chrome = chrome;
@@ -300,6 +320,11 @@ export class RuntimeRouter {
   }
 
   async agentRpc(session: string, spec: BrowserSpawnSpec, method: "tools/list" | "tools/call", params: unknown, beforeDispatch?: () => void, ctx?: StepContext): Promise<unknown> {
+    const extension = extensionTarget(session, spec);
+    if (extension) {
+      if (this.#extension) return this.#extension.agentRpc(extension, method, params, beforeDispatch, ctx);
+      return method === "tools/list" ? { tools: [] } : { isError: true, content: [{ type: "text", text: NO_EXTENSION }] };
+    }
     const target = chromeTarget(session, spec);
     const action = method === "tools/call" ? pageAction((params as { name?: unknown } | null)?.name) : null;
     const failed = (reason: BotReason) => {
@@ -342,10 +367,12 @@ export class RuntimeRouter {
   }
 
   previewFrame<T>(session: string, capture: () => Promise<T>, spec: { command: string; args?: readonly string[] }): Promise<T | { png: string; format: "jpeg" }> {
+    if (extensionTarget(session, spec)) return Promise.reject(Object.assign(new Error(NOT_ON_EXTENSION), { status: 409 }));
     return chromeTarget(session, spec) ? this.#chrome.service.previewFrame(session) : this.#old.previewFrame(session, capture);
   }
 
   withSecretInput<T extends { ok: boolean; text: string; held?: { url: string; ms: number } }>(session: string, spec: Spec, fn: () => Promise<T>, ctx?: StepContext): Promise<T> {
+    if (extensionTarget(session, spec)) return Promise.resolve({ ok: false, text: NOT_ON_EXTENSION } as T);
     const target = chromeTarget(session, spec);
     return target ? this.#chrome.service.withSecretInput(target, fn) : this.#old.withSecretInput(session, spec, fn, ctx);
   }
@@ -368,12 +395,13 @@ export class RuntimeRouter {
 
   /** The new engine closes its own idle browsers. */
   closeIfIdle(session: string, idleMs: number, spec?: Spec & { args?: readonly string[] }): Promise<boolean> {
-    if (chromeTarget(session, spec)) return Promise.resolve(false);
+    if (chromeTarget(session, spec) || extensionTarget(session, spec)) return Promise.resolve(false);
     return this.#old.closeIfIdle(session, idleMs, spec ? { command: spec.command, args: spec.args ?? [], env: spec.env } : undefined);
   }
 
   /** Closes a session's browser now unless a call, an agent or a person is using it. */
   closeUnused(session: string, spec: Spec & { args?: readonly string[] }): Promise<boolean> {
+    if (extensionTarget(session, spec)) return Promise.resolve(false);
     if (chromeTarget(session, spec)) return this.#chrome.service.closeUnused(session);
     return this.#old.closeIfIdle(session, 1, { command: spec.command, args: spec.args ?? [], env: spec.env });
   }
@@ -404,6 +432,7 @@ export class LiveRouter {
   }
 
   open(options: OpenOptions): Promise<void> {
+    if (extensionTarget(options.session, options.spec)) return Promise.reject(Object.assign(new Error(NOT_ON_EXTENSION), { status: 409 }));
     if (chromeTarget(options.session, options.spec)) {
       const { spec: _spec, ...rest } = options;
       return this.#chrome.live.open(rest);

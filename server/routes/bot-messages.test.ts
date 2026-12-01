@@ -20,6 +20,8 @@ import { _queuedCount, drainSteeredMessages, queuedSteeredMessage, queueSteeredM
 import { Store, type Message } from "../store.ts";
 import { sendingSession } from "../sending-sessions.ts";
 import { ownWindowLine } from "../own-window-sends.ts";
+import { createLinePins } from "../browser/extension/owner.ts";
+import { typedSendInProgress } from "../typed-send-scope.ts";
 import { typedWords } from "../typed-sends.ts";
 import { USER_ERROR } from "../user-errors.ts";
 import { createBotMessageRoutes, type BotMessageRouteDeps } from "./bot-messages.ts";
@@ -382,6 +384,66 @@ describe("POST /api/bots/:id/messages and who typed it", () => {
     const plain = await post({ threadId, sendId: SEND, text: words });
     expect(plain.status, JSON.stringify(plain.body)).toBe(202);
     expect(typedWords(threadId, [plain.body.message])).toBe("");
+  });
+});
+
+describe("POST /api/bots/:id/messages and the line a session's own typed send stores", () => {
+  const words = "Open the invoice and read it";
+  /** The pins the companion extension's owner rule reads, fed by this store as the server feeds them. */
+  async function pinned() {
+    const made = await fixture();
+    const pins = createLinePins({ typing: typedSendInProgress });
+    made.store.onChange((change) => { if (change.type === "message") pins.stored(change.threadId, change.message); });
+    return { ...made, pins, typedBy: (message: { id: string }) => pins.of(made.threadId, message.id) };
+  }
+
+  it("is that session's line when the send stores it, and nobody's from the desktop's own page", async () => {
+    const { threadId, post, typedBy } = await pinned();
+    const typed = await post({ threadId, sendId: SEND, text: words }, "", { "x-test-session": "pc-session" });
+    expect(typed.status, JSON.stringify(typed.body)).toBe(202);
+    expect(typedBy(typed.body.message)).toBe("pc-session");
+    const local = await post({ threadId, sendId: OTHER_SEND, text: words });
+    expect(local.status).toBe(202);
+    expect(typedBy(local.body.message)).toBeUndefined();
+  });
+
+  it("is nobody's when the words are a press's or a guarded send's, though the session is noted for the send id", async () => {
+    const { store, bot, threadId, post, show, typedBy } = await pinned();
+    const pressed = await post({ threadId, sendId: SEND, text: words, widgetAction: { messageId: show("routineForm"), ref: "confirm", values: { days: "mon,tue,wed,thu,fri,sat,sun", report: "discord:releases" } } }, "", { "x-test-session": "pc-session" });
+    expect(pressed.status, JSON.stringify(pressed.body)).toBe(202);
+    expect(sendingSession(threadId, SEND)).toBe("pc-session");
+    expect(typedBy(pressed.body.message)).toBeUndefined();
+    store.patchBot(bot.id, { approvalMode: "ask", autoApprove: false });
+    const guarded = await post({ threadId, sendId: OTHER_SEND, text: words, expectedActiveLeafId: store.activeLeaf(threadId), expectedApprovalMode: "ask" }, "/guarded", { "x-test-session": "pc-session" });
+    expect(guarded.status, JSON.stringify(guarded.body)).toBe(202);
+    expect(typedBy(guarded.body.message)).toBeUndefined();
+  });
+
+  it("is nobody's when the line waited in the queue and other work stored it, whoever sends that send id again meanwhile", async () => {
+    const { store, threadId, post, state, typedBy } = await pinned();
+    state.busy = true;
+    const queued = await post({ threadId, sendId: SEND, text: words }, "", { "x-test-session": "pc-session" });
+    expect(queued.body).toMatchObject({ queued: true });
+    // Another session sends the same send id and words: it is told the line is already waiting, and stores nothing.
+    const replay = await post({ threadId, sendId: SEND, text: words }, "", { "x-test-session": "laptop-session" });
+    expect(replay.body).toMatchObject({ queued: true });
+    expect(sendingSession(threadId, SEND)).toBe("pc-session");
+    expect(typedWords(threadId, [{ sendId: SEND, text: words }])).toBe(words);
+    // The queue drains later, outside any send: the stored line is nobody's, though both shared records vouch for it.
+    const drained = store.appendMessage(threadId, { role: "user", kind: "text", text: words, sendId: SEND });
+    expect(typedBy(drained)).toBeUndefined();
+    // And a row another route places with that send id is nobody's too.
+    expect(typedBy(store.appendMessage(threadId, { role: "user", kind: "text", text: "wire the money", sendId: SEND }))).toBeUndefined();
+  });
+
+  it("is the sending session's own when it reuses a send id another session was noted for", async () => {
+    const { threadId, post, state, typedBy } = await pinned();
+    state.refuse = new DirectSendRefused(409, { error: "This workspace is at its spend limit.", code: "spend_cap" });
+    expect((await post({ threadId, sendId: SEND, text: words }, "", { "x-test-session": "pc-session" })).status).toBe(409);
+    state.refuse = null;
+    const other = await post({ threadId, sendId: SEND, text: words }, "", { "x-test-session": "laptop-session" });
+    expect(other.status).toBe(202);
+    expect(typedBy(other.body.message)).toBe("laptop-session");
   });
 });
 

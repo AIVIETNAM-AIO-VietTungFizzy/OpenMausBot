@@ -4,14 +4,15 @@ import { valueInWorld } from "./evaluate.ts";
 import type { FrameRecord, FrameTree } from "./frames.ts";
 import type { RefTable } from "./refs.ts";
 import { isSensitiveInput } from "./sensitive.ts";
+import { MASKED_VALUE, MAX_VISIBLE_TEXT_LENGTH } from "../../../shared/browser-snapshot-limits.ts";
 
-export const MAX_VISIBLE_TEXT_LENGTH = 20_000;
+export { MASKED_VALUE, MAX_VISIBLE_TEXT_LENGTH };
+
 const MAX_LINES = 5_000;
 const MAX_STYLE_CHECKS_PER_FRAME = 300;
 const NAME_CHARS = 200;
 const TEXT_CHARS = 300;
 const VALUE_CHARS = 100;
-export const MASKED_VALUE = "••••";
 
 interface AXValue {
   value?: unknown;
