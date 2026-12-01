@@ -232,7 +232,18 @@ docker compose logs omb | grep '\[omb-scheduler\]' | grep -c request_rejected
 - Ollama's non-inference routes (`/api/version`, `/api/tags`, `/api/ps`,
   `/api/show`, `/api/create`) and the `/v1/models` liveness probe.
 - Other providers: cloud APIs, LM Studio, llama.cpp and any local server that
-  does not answer Ollama's `/api/version`.
+  answers Ollama's `/api/version` as something other than Ollama (for example
+  with 404).
+
+**Known limitation.** While the scheduler is on, a local OpenAI-compatible
+server that cannot be identified, because its `/api/version` does not answer,
+times out or returns a server error, is treated as a possible Ollama: admission
+never fails open. Each request first waits a bounded time for the server to
+answer; if it still cannot be identified, nothing is sent and the turn ends with
+a notice. A non-Ollama server in that state therefore stops working while the
+scheduler is on, and setting `catalog` does not change that. Turn the scheduler
+on only when every local OpenAI-compatible server is Ollama or answers
+`/api/version`.
 
 Model selection and the context-window naming (`-omb-<n>k`) are unchanged. The
 scheduler observes model switches and never chooses a model.
