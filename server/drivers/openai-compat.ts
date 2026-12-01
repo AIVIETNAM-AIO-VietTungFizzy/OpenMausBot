@@ -4,7 +4,8 @@ import { titleCaseModelId, type ModelCatalog, type ProviderDriver } from "../con
 import { onWorkspaceServer, operatorEnvKey } from "../credential-env.ts";
 import { isLoopback } from "../provider-key-check.ts";
 import { lmStudioV1Catalog } from "./local-inject.ts";
-import { isContextName, isOllama, pickedName, serveWithWindow } from "./ollama-context.ts";
+import { isContextName, isOllama, ollamaIdentity, pickedName, servedModel as decidedServedModel, serveWithWindow, settledOllamaIdentity } from "./ollama-context.ts";
+import { RuntimeNoticeError } from "./runtime-notice-error.ts";
 import { isOllamaServer, OLLAMA_PLACEHOLDER_KEY, ollamaOrigin, ollamaUnavailable, onOllamaPort, probeOllama, thinkingEffort, type OllamaModel, type OllamaStatus } from "./ollama.ts";
 import { createOpenAIChatRuntime } from "./openai-chat.ts";
 import { schedulerEnabled } from "../workload/config.ts";
@@ -384,14 +385,32 @@ export const OpenAICompatDriver: ProviderDriver<OpenAICompatConfig> = {
 
     const origin = onThisNetwork(config.url) ? config.url.replace(/\/v1$/, "") : null;
     const servedModel = origin ? async (model: string) => {
-      if (!await isOllama(origin)) return model;
+      const identity = await ollamaIdentity(origin);
+      if (identity === "other") return model;
+      if (identity === "unknown") {
+        // Without the shared-Ollama scheduler nothing claims this is a managed Ollama: keep sending the name as given.
+        if (!schedulerEnabled()) return model;
+        // With the scheduler on, the unserved managed name must never reach a server that may be Ollama,
+        // where it would load a second runner. Reuse a decision this process already made; with none, send nothing.
+        const decided = decidedServedModel(origin, model);
+        if (decided) return decided.model;
+        const host = new URL(origin).host;
+        throw new RuntimeNoticeError(`The model server at ${host} could not be identified, so nothing was sent to it.`, "chat.notice.modelServerStoppedAnswering", { host });
+      }
       const served = await serveWithWindow(origin, model);
       const option = served.window ? catalog.options.find((entry) => entry.id === model) : undefined;
       if (option) option.contextWindow = served.window;
       return served.model;
     } : undefined;
+    // Admission never fails open. An instance configured or already known as Ollama is always admitted. Otherwise only a
+    // server that answered as something else goes unscheduled; one that cannot be reached yet gets a bounded wait (outside
+    // the reply-wait timer, honouring cancellation) and is then admitted anyway, because failing to reach it proves nothing.
     const admission = origin && schedulerEnabled()
-      ? async () => await isOllama(origin) ? sharedScheduler(config.url) : null
+      ? async (signal?: AbortSignal) => {
+        // The bounded wait runs for configured Ollama too, so its served name can be resolved before anything is sent.
+        const identity = await settledOllamaIdentity(origin, { signal });
+        return isOllamaServer(config) || identity !== "other" ? sharedScheduler(config.url) : null;
+      }
       : undefined;
     if (admission) registerInstanceOrigin(input.instanceId, config.url);
 

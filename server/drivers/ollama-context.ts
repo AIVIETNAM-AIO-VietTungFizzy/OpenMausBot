@@ -118,25 +118,61 @@ export function serveWithWindow(origin: string, model: string, fetchImpl: typeof
   return attempt;
 }
 
-const answersAsOllama = new Map<string, Promise<boolean>>();
+export type OllamaIdentity = "ollama" | "other" | "unknown";
+const identities = new Map<string, Promise<OllamaIdentity>>();
+const IDENTIFY_TIMEOUT_MS = 2_000;
+export const IDENTIFY_WAIT_MS = 15_000;
+const IDENTIFY_EVERY_MS = 1_000;
 
-/** The one thing only Ollama answers: `/api/version` with a version. */
-export function isOllama(origin: string, fetchImpl: typeof fetch = fetch): Promise<boolean> {
-  let answer = answersAsOllama.get(origin);
+/** What `/api/version` says this server is. Only an answer counts (admission must fail closed): a connection that fails, times out or gets a
+ * server error says nothing about what is listening, so "unknown" is never remembered and the next caller asks again.
+ * "ollama" is kept for the process; "other" for a minute, as before. Callers that ask at the same time share one request. */
+export function ollamaIdentity(origin: string, fetchImpl: typeof fetch = fetch): Promise<OllamaIdentity> {
+  let answer = identities.get(origin);
   if (!answer) {
-    answer = json(fetchImpl, `${origin}/api/version`, {}, 2_000)
-      .then((body) => typeof (body as { version?: unknown } | null)?.version === "string")
-      .catch(() => false);
-    answersAsOllama.set(origin, answer);
-    // A server that was simply not up yet must not be written off for good.
-    void answer.then((yes) => { if (!yes) forgetLater(() => answersAsOllama.delete(origin)); });
+    answer = fetchImpl(`${origin}/api/version`, { signal: AbortSignal.timeout(IDENTIFY_TIMEOUT_MS) })
+      .then(async (response): Promise<OllamaIdentity> => {
+        if (response.status >= 500 || !response.ok) {
+          void response.body?.cancel().catch(() => {});
+          return response.status >= 500 ? "unknown" : "other";
+        }
+        const body = await response.json().catch(() => null) as { version?: unknown } | null;
+        return typeof body?.version === "string" ? "ollama" : "other";
+      }, (): OllamaIdentity => "unknown");
+    identities.set(origin, answer);
+    void answer.then((identity) => {
+      if (identity === "unknown") identities.delete(origin);
+      else if (identity === "other") forgetLater(() => identities.delete(origin));
+    });
   }
   return answer;
+}
+
+/** The one thing only Ollama answers: `/api/version` with a version. False also while the server cannot be reached. */
+export function isOllama(origin: string, fetchImpl: typeof fetch = fetch): Promise<boolean> {
+  return ollamaIdentity(origin, fetchImpl).then((identity) => identity === "ollama");
+}
+
+/** Asks again every second, for at most `waitMs`, while the server cannot be reached: a sidecar or Ollama that is still
+ * starting gets a bounded moment to answer. Returns "unknown" when the time is up; rejects when `signal` aborts. */
+export async function settledOllamaIdentity(origin: string, options: { signal?: AbortSignal; waitMs?: number; everyMs?: number; fetchImpl?: typeof fetch } = {}): Promise<OllamaIdentity> {
+  const { signal, waitMs = IDENTIFY_WAIT_MS, everyMs = IDENTIFY_EVERY_MS, fetchImpl = fetch } = options;
+  const deadline = Date.now() + waitMs;
+  for (;;) {
+    signal?.throwIfAborted();
+    const identity = await ollamaIdentity(origin, fetchImpl);
+    if (identity !== "unknown" || Date.now() + everyMs > deadline) return identity;
+    await new Promise<void>((resolve, reject) => {
+      const stop = () => { clearTimeout(timer); reject(signal!.reason); };
+      const timer = setTimeout(() => { signal?.removeEventListener("abort", stop); resolve(); }, everyMs);
+      signal?.addEventListener("abort", stop, { once: true });
+    });
+  }
 }
 
 export function forgetServedModels(): void {
   decided.clear();
   checkedAt.clear();
   deciding.clear();
-  answersAsOllama.clear();
+  identities.clear();
 }

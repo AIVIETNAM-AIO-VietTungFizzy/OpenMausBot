@@ -130,7 +130,8 @@ interface RuntimeOptions<Config> {
   /** A model on this machine or network: read a tool call it wrote as text, stop it repeating itself, and send it back
    * to fix a failed call instead of ending the turn on it. */
   localModel?: boolean;
-  admission?: () => Promise<WorkloadScheduler | null>;
+  /** Resolves the scheduler that must admit a request to this server, or null for none. May wait (bounded) and rejects on `signal`. */
+  admission?: (signal?: AbortSignal) => Promise<WorkloadScheduler | null>;
 }
 const usageFrom = (usage: CompletionJson["usage"]): Usage | null => {
   const cachedInput = usage?.prompt_tokens_details?.cached_tokens;

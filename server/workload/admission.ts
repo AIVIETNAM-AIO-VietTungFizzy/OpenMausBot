@@ -5,8 +5,8 @@ import type { InferencePermit, WorkloadMetadata, WorkloadScheduler } from "./sch
 export { errorCategory, type InferencePermit, type WorkloadMetadata, type WorkloadScheduler } from "./scheduler.ts";
 
 /** A held slot, or null when no scheduler governs the server. The caller releases it once the reply has ended. */
-export async function admitted(admission: () => Promise<WorkloadScheduler | null>, meta: WorkloadMetadata, signal?: AbortSignal): Promise<InferencePermit | null> {
-  const scheduler = await admission();
+export async function admitted(admission: (signal?: AbortSignal) => Promise<WorkloadScheduler | null>, meta: WorkloadMetadata, signal?: AbortSignal): Promise<InferencePermit | null> {
+  const scheduler = await admission(signal);
   return scheduler ? scheduler.acquire(meta, signal) : null;
 }
 
