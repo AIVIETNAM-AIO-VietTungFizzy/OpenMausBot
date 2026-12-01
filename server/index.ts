@@ -146,6 +146,7 @@ import {
 } from "./container-computer.ts";
 import { containerComputerMcp } from "./local-vm-box.ts";
 import { attachedFileLine, attachForTurn, saveBotAttachment } from "./bot-attachment.ts"; import { attachNotFound } from "./attach-file-hint.ts";
+import { agentPullFile, agentVmReady } from "./vm-agent-client.ts"; import { localVmAgentInternalRoutes } from "./routes/local-vm-agent.ts";
 import {
   cacheUntilConfigChanges,
   ensureDirs,
@@ -5563,6 +5564,8 @@ const browserSeats = createBrowserSeats({ resources: turnResources, claim: claim
   waitEnded: (threadId, resource, outcome, waitedMs, holder) => bus.publish({ ...waitEventBase(threadId), type: "turn.wait_ended", resource, outcome, waitedMs, ...(holder ? { holder } : {}) }) });
 const localVmSeen = new Set<string>();
 /** An old desktop waiting for its update is still the bot's place, so it counts as seen: Auto never takes it for absent. */
+/** A VM the host agent reports ready counts as seen, as noteLocalVmSeen does for one the CLI sees (see agentVmReady). */
+const agentVmSeen = async (target: LocalVmTarget) => (await agentVmReady(target.key)) && (localVmSeen.add(target.key), true);
 function noteLocalVmSeen(target: LocalVmTarget, status: ContainerComputerStatus | null | undefined): void {
   if (status && (localVmUpdates.observe(target, status) || autoLocalVmAttachable(status))) localVmSeen.add(target.key);
 }
@@ -6007,6 +6010,7 @@ async function selectableComputers(bot: BotRecord) {
         const target = localVmTargetForStatus(bot.id);
         const status = await containerComputerStatus(undefined, undefined, target);
         ready = status.ready;
+        if (!ready) ready = await agentVmReady(target.key).catch(() => false); // an agent-run VM the CLI cannot see
         canCreate = !ready && autoLocalVmAttachable(status);
         if (ready || canCreate) noteLocalVmSeen(target, status);
         const updating = localVmUpdates.observe(target, status);
@@ -7889,7 +7893,7 @@ async function beginTurn(
           dropLease();
           throw error;
         }
-        if (!localVm.ready || !localVm.runtime) {
+        if ((!localVm.ready || !localVm.runtime) && !await agentVmSeen(localVmTarget)) {
           dropLease();
           throw new Error(`${localVm.problem ?? "the Local VM is not ready"} (Settings → Desktops & browser)`);
         }
@@ -7901,7 +7905,7 @@ async function beginTurn(
         }
         previewCapture = localVmPreviewFor(localVmTarget, claimThreadId);
         pinAutoSurface("vm");
-        return { target: localVmTarget, runtime: localVm.runtime };
+        return { target: localVmTarget, runtime: localVm.runtime ?? "docker" };
       };
 
       // Fenced to this dispatch generation, so a rejection landing after settle never touches a newer turn.
@@ -7959,8 +7963,9 @@ async function beginTurn(
         if (strict) {
           const seen = opts?.automationSource === "schedule" ? null : await containerComputerStatus(undefined, undefined, localVmTarget).catch(() => null);
           if (seen?.ready && seen.runtime && !localVmUpdates.observe(localVmTarget, seen) && !localVmImageBusy && !localVmModeChangeBusy && !localVmLifecycleBusy.has(localVmTarget.key)) lazyReadyVm = { runtime: seen.runtime };
+          if (!lazyReadyVm && await agentVmSeen(localVmTarget)) lazyReadyVm = { runtime: seen?.runtime ?? "docker" };
         } else {
-          if (!localVmSeen.has(localVmTarget.key) && !opts?.automationSource) return false;
+          if (!localVmSeen.has(localVmTarget.key) && !opts?.automationSource && !await agentVmSeen(localVmTarget)) return false;
           let seen = await containerComputerStatus(undefined, undefined, localVmTarget).catch(() => null);
           // An old desktop is updated, never swapped for this computer: an unattended run waits for it, a chat is told.
           if (localVmUpdates.observe(localVmTarget, seen)) {
@@ -7969,9 +7974,9 @@ async function beginTurn(
             catch (error) { if (error instanceof DirectTurnSetupCancelled) throw error; skipComputer(error); return false; }
             seen = await containerComputerStatus(undefined, undefined, localVmTarget).catch(() => null);
           }
-          if (!seen || !autoLocalVmAttachable(seen)) return false;
+          if ((!seen || !autoLocalVmAttachable(seen)) && !await agentVmSeen(localVmTarget)) return false;
           if (localVmImageBusy || localVmModeChangeBusy || localVmLifecycleBusy.has(localVmTarget.key)) return false;
-          if (seen.ready && seen.runtime) lazyReadyVm = { runtime: seen.runtime };
+          if (seen?.ready && seen?.runtime) lazyReadyVm = { runtime: seen.runtime };
         }
         try {
           if (lazyReadyVm) {
@@ -13016,7 +13021,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         try {
           const vm = await attachmentVmForTurn(internalCapability);
           const outcome = await attachForTurn(internalCapability, MAX_ATTACHED_FILES_PER_TURN, {
-            save: () => saveTurnFile(internalCapability, from.id, vm, requestedPath, requestedName, Boolean(internalCapability.roomHandoffId)),
+            save: async () => (vm ? await agentPullFile(vm.key, requestedPath, requestedName) : null) ?? saveTurnFile(internalCapability, from.id, vm, requestedPath, requestedName, Boolean(internalCapability.roomHandoffId)),
             stillLive: () => internalCapabilityIsActive({ ...internalCapability, ...(vm ? { localVmTarget: vm } : {}) }) &&
               connectorThread(from.id, threadId) !== null,
             publish: (saved) => { store.appendMessage(threadId, attachedFileLine(saved.attachment, liveTurnByThread.get(threadId),
@@ -13068,6 +13073,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
           return json(res, status, { error: error instanceof Error ? error.message : "could not run the command" });
         }
       }
+      if (await localVmAgentInternalRoutes({ method, path, res, readBody: readInternalBody, requireActive: requireActiveInternalCapability, senderOwnsThread: () => Boolean(connectorThread(internalSender.id, internalCapability.threadId)), turnVm: () => attachmentVmForTurn(internalCapability), vmStillActive: (vm) => internalCapabilityIsActive({ ...internalCapability, localVmTarget: vm }), sharedVmHeld: () => sharedVm.snapshot(internalSender.id, internalCapability.threadId).held, touch: (vm) => localVmIdleFor(vm).touch(), mode: () => localVmMode(cfg), maxInstances: () => localVmMaxInstances(cfg), botIds: () => store.bots.map((bot) => bot.id) }) !== PASS) return;
       if (method === "GET" && path === "/api/internal/rooms") {
         const from = internalSender;
         const fromThreadId = internalCapability.threadId;
