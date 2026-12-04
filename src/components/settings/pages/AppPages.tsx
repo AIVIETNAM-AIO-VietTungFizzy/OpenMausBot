@@ -5,7 +5,7 @@ import { FEEDBACK_URL, HELP_CENTER_URL, desktopAppVersion, openExternalLink } fr
 import { t } from "@/lib/i18n";
 import { useStoreDispatch } from "@/state/store-select";
 import { AboutDialog } from "../../AboutDialog";
-import { AnalyticsRow } from "../../AnalyticsRow";
+import { DailyCheckinRow, UsageDataRow } from "../../PrivacyRows";
 import { ChatTextSizeRow, ChatWidthRow, FontRow, SidebarToolsLayoutRow, UsageIndicatorRow } from "../../AppearanceSelectRows";
 import {
   ColorUserBubblesRow, FollowUpRow, LanguageRow, PinnedCirclesRow, ReplayTourRow, SendKeyRow, ShowThreadsRow,
@@ -134,17 +134,20 @@ export function GeneralPage() {
     </SettingsGroup></AdvancedPagePart>
     <AdvancedPagePart anchor="notifications"><SettingsGroup label={t("notifications.title")} block="notifications"
       footnote={!ctx.client && <>{t("settings.general.awayEmails")}{" "}<button type="button" className="cursor-pointer text-accent-text hover:underline" onClick={() => go("bots", "about-you")}>{`${place.name} › ${t("settings.page.bots")}`}</button></>}>
-      <SettingsRows><NotificationRows simple /></SettingsRows>
+      <SettingsRows><NotificationRows simple advanced /></SettingsRows>
     </SettingsGroup></AdvancedPagePart>
     {ctx.desktop && !ctx.client && (
       <AdvancedPagePart anchor="startup"><SettingsGroup label={t("settings.general.startup")} block="startup">
         <SettingsRows>{window.ogb?.openAtLogin ? <OpenAtLoginRow simple /> : <InertRow title={t("settings.openAtLogin.title")} control={<Switch checked={false} tabIndex={-1} aria-label={t("settings.openAtLogin.title")} />} />}</SettingsRows>
       </SettingsGroup></AdvancedPagePart>
     )}
-    <AdvancedPagePart anchor="privacy"><SettingsGroup label={t("settings.general.privacy")} block="privacy">
-      <SettingsRows><AnalyticsRow simple /></SettingsRows>
-    </SettingsGroup></AdvancedPagePart>
   </>;
+}
+
+export function PrivacyPage() {
+  return <SettingsGroup label={t("settings.general.privacy")} block="privacy">
+    <SettingsRows><UsageDataRow /><DailyCheckinRow /></SettingsRows>
+  </SettingsGroup>;
 }
 
 function ThemePickerRow({ open, onToggle }: { open: boolean; onToggle: () => void }) {
