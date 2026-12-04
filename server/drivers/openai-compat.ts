@@ -5,9 +5,12 @@ import { onWorkspaceServer, operatorEnvKey } from "../credential-env.ts";
 import { isLoopback } from "../provider-key-check.ts";
 import { isGlmOrigin } from "../../shared/glm-provider.ts";
 import { lmStudioV1Catalog } from "./local-inject.ts";
-import { isContextName, isOllama, pickedName, serveWithWindow } from "./ollama-context.ts";
+import { isContextName, isOllama, ollamaIdentity, pickedName, servedModel as decidedServedModel, serveWithWindow, settledOllamaIdentity } from "./ollama-context.ts";
+import { RuntimeNoticeError } from "./runtime-notice-error.ts";
 import { isOllamaServer, OLLAMA_PLACEHOLDER_KEY, ollamaOrigin, ollamaUnavailable, onOllamaPort, probeOllama, thinkingEffort, type OllamaModel, type OllamaStatus } from "./ollama.ts";
 import { createOpenAIChatRuntime } from "./openai-chat.ts";
+import { schedulerEnabled } from "../workload/config.ts";
+import { registerInstanceOrigin, sharedScheduler } from "../workload/registry.ts";
 import { decodeCustomHeaders, type OpenAICompatCustomHeadersConfig } from "./openai-compat-headers.ts";
 import { decodeReasoningEfforts, reasoningBody, reasoningCatalog, reasoningChoices, rememberReasoning, waitForCatalog, type ReasoningChoices } from "./compat-reasoning.ts";
 import {
@@ -412,12 +415,34 @@ export const OpenAICompatDriver: ProviderDriver<OpenAICompatConfig> = {
 
     const origin = onThisNetwork(config.url) ? config.url.replace(/\/v1$/, "") : null;
     const servedModel = origin ? async (model: string) => {
-      if (!await isOllama(origin)) return model;
+      const identity = await ollamaIdentity(origin);
+      if (identity === "other") return model;
+      if (identity === "unknown") {
+        // Without the shared-Ollama scheduler nothing claims this is a managed Ollama: keep sending the name as given.
+        if (!schedulerEnabled()) return model;
+        // With the scheduler on, the unserved managed name must never reach a server that may be Ollama,
+        // where it would load a second runner. Reuse a decision this process already made; with none, send nothing.
+        const decided = decidedServedModel(origin, model);
+        if (decided) return decided.model;
+        const host = new URL(origin).host;
+        throw new RuntimeNoticeError(`The model server at ${host} could not be identified, so nothing was sent to it.`, "chat.notice.modelServerStoppedAnswering", { host });
+      }
       const served = await serveWithWindow(origin, model);
       const option = served.window ? catalog.options.find((entry) => entry.id === model) : undefined;
       if (option) option.contextWindow = served.window;
       return served.model;
     } : undefined;
+    // Admission never fails open. An instance configured or already known as Ollama is always admitted. Otherwise only a
+    // server that answered as something else goes unscheduled; one that cannot be reached yet gets a bounded wait (outside
+    // the reply-wait timer, honouring cancellation) and is then admitted anyway, because failing to reach it proves nothing.
+    const admission = origin && schedulerEnabled()
+      ? async (signal?: AbortSignal) => {
+        // The bounded wait runs for configured Ollama too, so its served name can be resolved before anything is sent.
+        const identity = await settledOllamaIdentity(origin, { signal });
+        return isOllamaServer(config) || identity !== "other" ? sharedScheduler(config.url) : null;
+      }
+      : undefined;
+    if (admission) registerInstanceOrigin(input.instanceId, config.url);
 
     // The first list says which models can call tools, and is what the engine list shows right after adding Ollama.
     if (loading && isOllamaServer(config)) await Promise.race([loading, new Promise((done) => { setTimeout(done, OLLAMA_FIRST_LIST_MS).unref(); })]);
@@ -427,6 +452,7 @@ export const OpenAICompatDriver: ProviderDriver<OpenAICompatConfig> = {
       input,
       driverKind: DRIVER_KIND,
       ...(servedModel ? { servedModel } : {}),
+      ...(admission ? { admission } : {}),
       apiKey,
       apiUrl: config.url,
       tools: config.tools,

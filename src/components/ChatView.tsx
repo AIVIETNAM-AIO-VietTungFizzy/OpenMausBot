@@ -2,6 +2,7 @@ import { memo, use, useCallback, useEffect, useLayoutEffect, useMemo, useRef, us
 import { useAdvancedMode } from "@/lib/interface-mode";
 import { PHONE_LAYOUT, useMediaQuery } from "@/lib/use-media-query";
 import { ThreadLinkContext } from "@/components/ThreadLinkMenu";
+import { ChromeEndedNotice, RetryAsNewMessage, RetryLabel, useRetryTurn } from "./retry-as-new-message";
 import { useShowThreads } from "@/lib/thread-preferences";
 import { AlertTriangle, ChevronRight, Monitor, RefreshCw, Square, Webhook } from "lucide-react";
 import { WorkingDots } from "@/components/WorkingIndicator";
@@ -201,7 +202,7 @@ export function ErrorRow({
               onClick={onRetry}
               className="ui-button ui-button-md mt-1.5 rounded-full border-danger/30 bg-transparent text-danger hover:bg-danger/15"
             >
-              <RefreshCw size={12} /> {t("chat.retry")}
+              <RefreshCw size={12} /> <RetryLabel />
             </button>
           )
         )}{control}
@@ -701,7 +702,7 @@ const MessagesList = memo(function MessagesList({
                   onStartEdit={onStartEdit}
                   onCancelEdit={onCancelEdit}
                   onSubmitEdit={onSubmitEdit}
-                  onRegenerate={m.id === lastBotTextId && !m.automation && canRetryLast ? onRegenerate : undefined}
+                  onRegenerate={m.id === lastBotTextId && !m.automation && canRetryLast && !use(RetryAsNewMessage) ? onRegenerate : undefined}
                   replyTarget={lookups.replyTarget(m)}
                   onReply={onReply} forked={forked.has(m.id)} earlierRound={earlier.get(m.id)}
                 />
@@ -880,11 +881,7 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
     setBusySince(bot.busy ? bot.turnStartedAt ?? Date.now() : null);
   }, [bot.busy, bot.id, bot.threadId, bot.turnStartedAt]);
 
-  const regenerate = useCallback(() => {
-    if (lastUserMessage?.text && !bot.busy && !lastUserMessage.id.startsWith("optimistic-")) {
-      dispatch({ type: "editMessage", botId: bot.id, threadId: bot.threadId, messageId: lastUserMessage.id, text: lastUserMessage.text });
-    }
-  }, [lastUserMessage, bot.busy, bot.id, bot.threadId, dispatch]);
+  const { usesOwnChrome, regenerate } = useRetryTurn(bot, { answered: lastUserMessage, typed: lastTypedMessage }, dispatch);
 
   const currentLink = profile.tasks?.find((task) => task.threadId === bot.threadId)?.link;
   const threadLink = useMemo(() => mayWrite
@@ -1075,7 +1072,7 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
             <div ref={topSentinelRef} className="h-2 w-full pointer-events-none" aria-hidden="true" />
           ) : null}
           {windowedMessages.length === 0 && !bot.busy && <EmptyChat bot={bot} />}
-          <ChatRowsContext.Provider value={rows}><TeamMemorySavesContext value={savesToTeamMemory(bot, Boolean(team))}><LiveToolsContext value={liveTools}><ChatBusyContext value={busy}><PagePaneContext value={pagePane}>
+          <RetryAsNewMessage value={usesOwnChrome}><ChatRowsContext.Provider value={rows}><TeamMemorySavesContext value={savesToTeamMemory(bot, Boolean(team))}><LiveToolsContext value={liveTools}><ChatBusyContext value={busy}><PagePaneContext value={pagePane}>
             <MessagesList
               messages={windowedMessages} drawFrom={drawFrom}
               transcript={messages}
@@ -1097,7 +1094,7 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
               onRegenerate={regenerate}
               onReply={selectReply}
             />
-          </PagePaneContext></ChatBusyContext></LiveToolsContext></TeamMemorySavesContext></ChatRowsContext.Provider>
+          </PagePaneContext></ChatBusyContext></LiveToolsContext></TeamMemorySavesContext></ChatRowsContext.Provider></RetryAsNewMessage>
           {stopNoticeDue(messages, stoppedAt, busy) && <CancelledTurnRow name={PERSON_STOPPED_TURN_NAME} />}
           {laterCount > 0 && (
             <div className="flex justify-center">
@@ -1149,6 +1146,7 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
       {showJumpToLatest && <div className="relative"><JumpToLatestButton onClick={jumpToLatest} className="pointer-events-auto bottom-2" /></div>}
       {atLatest && <BotExchangeLine />}
       <LiveCallBar bot={bot} /><CallOverlay bot={bot} />
+      <ChromeEndedNotice messages={messages} shown={usesOwnChrome && canWrite !== false} onNew={() => dispatch({ type: "newTask", botId: bot.id })} />
       {canWrite === false ? (
         <NewConversationInstead bot={bot} onNew={() => dispatch({ type: "newTask", botId: bot.id })} />
       ) : (

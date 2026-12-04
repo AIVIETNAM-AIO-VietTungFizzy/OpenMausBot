@@ -17,6 +17,7 @@ import type { Routine, RoutineRun } from "./routines.ts";
 import { codedLine, fittedLine, type RoutineLine, type RoutineLineKey } from "./routine-lines.ts";
 import { hostTimeZone } from "./turn-clock.ts";
 import { classifyContinuable } from "./turn-continuation.ts";
+import { isModelBusy } from "./workload/busy-notice.ts";
 
 export type RoutineOwnerCause = "signed_out" | "credits" | "usage_limit" | "setup";
 
@@ -39,6 +40,9 @@ export interface RoutineFailureFacts {
   text?: ServerText;
   /** The turn's reply came back; only a step it ran failed or wasn't allowed (the runtime error's `partial`). */
   partial?: boolean;
+  /** The shared model server's admission refused the request before it reached the model: busy for now, and an
+   * immediate second start would only meet the same full queue. */
+  modelBusy?: boolean;
   /** With `partial`: the only failed calls were blocked by the safety floor after the reply came back (the runtime
    * error's `blockedAfterReply`). Such a run completes, partly done; any other failed step still fails it. */
   blockedAfterReply?: boolean;
@@ -102,8 +106,9 @@ const FIRST_START: Record<RoutineRetryCause, string> = {
  * stop someone pressed or typed, a refusal, a spent cap, and a fault a second start would meet again (no process could
  * start, a full disk, a tool server that is down). Routine runs and teammate threads both judge by this. */
 export function classifyRoutineFailure(failure: string, facts: RoutineFailureFacts = {}): RoutineFailureClass {
-  // The server had no room to start the run's engine: the run waits and starts again, as for a busy bot.
-  if (facts.cause === "busy" || outOfProcesses(failure)) return { kind: "busy" };
+  // The server had no room to start the run's engine, or the shared model server's admission refused the request: the
+  // run waits and starts again, as for a busy bot.
+  if (facts.cause === "busy" || facts.modelBusy || isModelBusy(facts.text) || outOfProcesses(failure)) return { kind: "busy" };
   if (facts.cause === "stalled" || facts.cause === "cap") return { kind: "final" };
   if (facts.stopReason && NOT_RETRIED_STOPS.has(facts.stopReason)) return { kind: "final" };
   if (classifyContinuable(facts.stopReason, failure) === "cap") return { kind: "final" };

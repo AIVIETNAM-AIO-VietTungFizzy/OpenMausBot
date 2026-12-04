@@ -33,6 +33,7 @@ import { KEY_REJECTED_REASON, keyRejected, noteKeyAccepted, noteKeyRejected, rej
 import { FETCH_LIMIT_MS, fetchPastLimit, prepareChatModel } from "./openai-chat-fetch.ts";
 import { createContextRoom, CUT_OFF_NOTE, cutOffMessage, serverOutOfRoom } from "./chat-context-room.ts"; import { localServerTurn } from "./local-server-queue.ts";
 import { announcesAction } from "./chat-announcement.ts"; import { shellOff } from "./shell-off.ts"; import { liveMaxTurnToolCalls } from "../config-switches-live.ts";
+import { admitted, errorCategory, requestWorkload, type WorkloadMetadata, type WorkloadScheduler } from "../workload/admission.ts";
 export interface OpenAIChatMessage {
   role: "system" | "user" | "assistant" | "tool";
   content: string | ChatContentPart[] | null;
@@ -128,6 +129,8 @@ interface RuntimeOptions<Config> {
   /** A model on this machine or network: read a tool call it wrote as text, stop it repeating itself, and send it back
    * to fix a failed call instead of ending the turn on it. */
   localModel?: boolean;
+  /** Resolves the scheduler that must admit a request to this server, or null for none. May wait (bounded) and rejects on `signal`. */
+  admission?: (signal?: AbortSignal) => Promise<WorkloadScheduler | null>;
 }
 const usageFrom = (usage: CompletionJson["usage"]): Usage | null => {
   const cachedInput = usage?.prompt_tokens_details?.cached_tokens;
@@ -212,9 +215,10 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
     signal?: AbortSignal,
     onDelta?: (delta: string, kind: "assistant_text" | "reasoning_text") => void,
     tools: ChatToolDefinition[] = [],
-    variant?: string, threadId?: string, { onUsage, maxOutputTokens, headerContext }: Pick<TextGenerationOptions, "onUsage" | "maxOutputTokens"> & { headerContext?: RuntimeHeaderContext } = {},
+    variant?: string, threadId?: string, { onUsage, maxOutputTokens, headerContext, workload }: Pick<TextGenerationOptions, "onUsage" | "maxOutputTokens"> & { headerContext?: RuntimeHeaderContext; workload?: WorkloadMetadata } = {},
   ): Promise<Completion> => {
-    const release = options.localModel ? await localServerTurn(options.apiUrl, signal) : undefined;
+    const permit = workload && options.admission ? await admitted(options.admission, { ...workload, model }, signal) : null;
+    const release = options.localModel ? await localServerTurn(options.apiUrl, signal).catch((error: unknown) => { permit?.release(signal?.aborted ? "cancelled" : "failed", errorCategory(error)); throw error; }) : undefined;
     const timeoutController = new AbortController();
     let idleTimer: NodeJS.Timeout | null = null;
     const resetIdleTimer = () => {
@@ -245,6 +249,7 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
         });
       const send = options.timeoutMs > FETCH_LIMIT_MS ? fetchPastLimit : fetch;
       const customHeaders = options.customHeaders ? resolveCustomHeaders(options.customHeaders, headerContext ?? { threadId, providerInstanceId: input.instanceId }) : undefined;
+      permit?.sent();
       const response = await send(`${options.apiUrl}/${route === "responses" ? "responses" : "chat/completions"}`, {
         method: "POST",
         ...((Object.keys(customHeaders ?? {}).length || messages.some(message => Array.isArray(message.content) && message.content.some(part => part.type === "image_url"))) ? { redirect: "error" as const } : {}),
@@ -270,7 +275,7 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
       if (!response.ok) throw failure(response.status, await response.text().catch(() => ""));
       noteKeyAccepted(options.apiUrl, options.apiKey);
       if (route === "responses") {
-        const reply = await readResponsesStream(response.body, { reasoning: Boolean(options.reasoning), onBytes: resetIdleTimer, onDelta: (text, kind) => onDelta?.(text, kind), fail: failure });
+        const reply = await readResponsesStream(response.body, { reasoning: Boolean(options.reasoning), onBytes: resetIdleTimer, onDelta: (text, kind) => { permit?.firstToken(); onDelta?.(text, kind); }, fail: failure });
         activeSignal.throwIfAborted();
         onUsage?.({ model, input: reply.usage?.input, output: reply.usage?.output, cachedInput: reply.usage?.cachedInput });
         return reply;
@@ -278,6 +283,7 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
 
       if (!stream || response.headers.get("content-type")?.includes("application/json")) {
         const json = await response.json() as CompletionJson;
+        permit?.firstToken();
         const tokenUsage = completionUsage(json);
         if (onUsage) {
           activeSignal.throwIfAborted();
@@ -353,6 +359,7 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
         if (typeof reasoningPart === "string") protocolReasoning += reasoningPart;
         const reasoningDelta = options.reasoning && typeof reasoningPart === "string" ? reasoningPart : "";
         const contentDelta = options.contentText ? options.contentText(delta?.content) : typeof delta?.content === "string" ? delta.content : "";
+        if (reasoningDelta || contentDelta) permit?.firstToken();
         if (reasoningDelta) {
           reasoning += reasoningDelta;
           onDelta?.(reasoningDelta, "reasoning_text");
@@ -400,9 +407,11 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
       if (!sawChoice) throw new ChatProtocolError("provider returned no streaming completion choice");
       return { text, reasoning, usage, toolCalls: options.localModel && finishReason === "length" ? [] : calls.finish(finishReason, malformedFrame), finishReason, protocolReasoning, protocolReasoningDetails: details.blocks };
     } catch (error) {
+      permit?.release(signal?.aborted ? "cancelled" : "failed", errorCategory(error));
       if (timeoutController.signal.reason instanceof RuntimeNoticeError) throw timeoutController.signal.reason;
       throw error;
     } finally {
+      permit?.release("completed");
       if (idleTimer) clearTimeout(idleTimer);
       if (liveness) clearInterval(liveness);
       release?.();
@@ -416,15 +425,15 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
     signal?: AbortSignal,
     onDelta?: (delta: string, kind: "assistant_text" | "reasoning_text") => void,
     tools: ChatToolDefinition[] = [],
-    variant?: string, threadId?: string, extras: { headerContext?: RuntimeHeaderContext } = {},
+    variant?: string, threadId?: string, extras: { headerContext?: RuntimeHeaderContext; workload?: WorkloadMetadata } = {},
   ): Promise<Completion> => {
-    for (;;) {
+    for (let attempt = 0; ; attempt++) {
       const attemptedRoute = routes.routeFor(model, tools.length > 0); let replied = false;
       try {
         return await completeOn(attemptedRoute, messages, model, stream, signal, onDelta && ((text, kind) => {
           replied = true;
           onDelta(text, kind);
-        }), tools, variant, threadId, extras);
+        }), tools, variant, threadId, extras.workload && attempt ? { ...extras, workload: { ...extras.workload, requestId: newId(), continuation: true } } : extras);
       } catch (error) {
         if (!(error instanceof ModelRouteRefused) || replied || signal?.aborted) throw error;
         if (routes.routeFor(model, tools.length > 0) === attemptedRoute && !routes.advance(model, error.refusal)) throw new ChatProtocolError(noRouteLeft(error.message));
@@ -541,6 +550,7 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
       let callsAtNudge = -1;
       const repeats = options.localModel ? new ChatRepeatGuard() : undefined;
       let unreadable = false, askedAgain = false;
+      let requestsSent = 0;
       try {
         const preparation = options.prepareTurn?.(turn, abort.signal);
         if (preparation) { await preparation; model = turn.model || options.models().default; }
@@ -599,7 +609,7 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
                 if (streamKind === "assistant_text") answerStreamed = true;
                 const shown = holdback && streamKind === "assistant_text" ? holdback.feed(text) : text;
                 if (shown) delta(shown, streamKind);
-              }, tools.definitions, turn.variant, turn.threadId, { headerContext });
+              }, tools.definitions, turn.variant, turn.threadId, { headerContext, workload: { ...requestWorkload(turn.workload, turn.botId, turn.threadId), continuation: requestsSent++ > 0 } });
               // A reply cut off at the token limit may be a call cut short; running half of one is worse than saying so.
               cutOff = Boolean(room && tools.definitions.length && completion.finishReason === "length");
               if (cutOff && holdback) completion = { ...completion, text: holdback.said() };
@@ -963,7 +973,7 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
         return () => listeners.delete(listener);
       },
     },
-    generateText: async (prompt, { signal, onUsage, model: named, checkModel, maxOutputTokens, finalTextOnly, threadId, fallback } = {}) => {
+    generateText: async (prompt, { signal, onUsage, model: named, checkModel, maxOutputTokens, finalTextOnly, threadId, fallback, workload } = {}) => {
       const model = named ?? options.generateModel?.() ?? fallback?.model ?? options.models().default;
       signal?.throwIfAborted();
       checkModel?.(model);
@@ -972,7 +982,7 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
       try {
         const route = finalTextOnly && routes.routeFor(model, true) === "responses" ? "responses" : "chat";
         const { text, reasoning, toolCalls, responseOutput } = await completeOn(route,
-          [{ role: "user", content: prompt }], model, false, signal, undefined, [], undefined, threadId, { onUsage, maxOutputTokens, headerContext });
+          [{ role: "user", content: prompt }], model, false, signal, undefined, [], undefined, threadId, { onUsage, maxOutputTokens, headerContext, workload: requestWorkload(workload, workload?.botId, workload?.threadId) });
         if (toolCalls.length) throw new ChatProtocolError("provider returned tool calls to a text-only helper");
         const answer = finalTextOnly && responseOutput ? finalResponseText(responseOutput) : finalTextOnly || text.trim() ? text : reasoning;
         return maskCustomSecrets(answer, headerSecrets);

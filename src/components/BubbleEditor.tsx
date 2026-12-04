@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { use, useEffect, useRef, useState } from "react";
 
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
@@ -6,6 +6,7 @@ import { useAdvancedMode } from "@/lib/interface-mode";
 import { sendsMessage, useSendKey } from "@/lib/send-key";
 import type { userBubbleStyle } from "@/lib/user-bubble-tone";
 import { SIMPLE_BUBBLE_MAX, SIMPLE_USER_BUBBLE } from "./chat-bubble";
+import { RetryAsNewMessage } from "./retry-as-new-message";
 
 /** Edits one of your sent messages in place, in the bubble's own shape; the send key resubmits and Escape cancels. */
 export function BubbleEditor({
@@ -20,6 +21,7 @@ export function BubbleEditor({
   bubbleStyle?: ReturnType<typeof userBubbleStyle>;
 }) {
   const simple = !useAdvancedMode();
+  const costsChrome = use(RetryAsNewMessage);
   const [draft, setDraft] = useState(initial);
   const sendKey = useSendKey();
   const ref = useRef<HTMLTextAreaElement>(null);
@@ -57,6 +59,7 @@ export function BubbleEditor({
         rows={Math.min(10, Math.max(2, draft.split("\n").length))}
         className={cn("w-full resize-none bg-transparent text-ink focus:outline-none", simple ? "leading-[22px]" : "text-[15px] leading-relaxed")}
       />
+      {costsChrome && <p role="note" className="mt-1 text-[12px] text-warning">{t("chat.editEndsChrome")}</p>}
       <div className="mt-2 flex items-center justify-end gap-2">
         <button
           onClick={onCancel}

@@ -164,6 +164,7 @@ export const USER_ERROR = {
   "serverError.engineCheck.timeout": "{name} didn't answer within {seconds} seconds.",
   "serverError.request.bodyTimeout": "The request took too long. Check the connection and try again.",
   "serverError.browser.restartingUnresponsive": "The browser stopped responding, so it is being restarted. The live view reconnects by itself.",
+  "serverError.browser.signedInSitesExtension": "This profile is a tab in your own Chrome. Sign in and out of sites there.",
   "serverError.browser.signedInSitesMyChrome": "This profile uses your own Chrome. Sign in and out of sites there.",
   "serverError.browser.signedInSitesNewBrowser": "The new browser does not list signed-in sites yet. Sign out in the browser itself, or turn off New browser in Settings.",
   "serverError.computer.desktopOnly": "Only the OpenMausBot app on this computer can let a bot use it. Open the app here, or let the bot work in its own browser or on a cloud desktop instead.",

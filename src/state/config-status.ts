@@ -269,6 +269,9 @@ export interface BrowserEngineSummary {
   proxyConfigured?: boolean;
   /** Whether an owner-configured SOCKS5 upstream is saved, even if the current browser engine cannot use it. */
   proxySaved?: boolean;
+  /** "My Chrome (Extension)" on a self-hosted server: whether it is on, how many paired browsers are connected, and
+   * the browser profiles that mean a tab the person allows in their own Chrome. Absent where it is off and unused. */
+  extension?: { enabled: boolean; devicesOnline: number; profiles: string[] };
   /** Team Cloud only: whether this caller may change the shared SOCKS5 upstream. */
   proxyEditable?: boolean;
   /** Idle close timeout in minutes (0 keeps browsers open; unset means 10 min on desktop or 3 min on Cloud). */

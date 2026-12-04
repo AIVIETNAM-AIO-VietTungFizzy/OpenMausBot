@@ -1,0 +1,31 @@
+# Optional example: a server whose Ollama runs outside this compose project and whose Local VM desktops are run by a
+# VM agent on the host. Copy it next to compose.yaml as compose.override.yaml on that host only, and set the three
+# values below in .env. Without it the server runs as usual: the Local VM integration stays off unless
+# OMB_VM_AGENT_URL is set.
+#   OMB_OLLAMA_UPSTREAM        host:port of the Ollama server
+#   OMB_VM_AGENT_URL           private http URL of the host VM agent
+#   OMB_VM_AGENT_TOKEN_SOURCE  host path of the agent token file
+services:
+  ollama-proxy:
+    image: alpine/socat:1.8.1.3
+    restart: unless-stopped
+    network_mode: "service:omb"
+    depends_on:
+      omb:
+        condition: service_healthy
+    command:
+      - "TCP-LISTEN:11435,bind=0.0.0.0,reuseaddr,fork"
+      - "TCP:${OMB_OLLAMA_UPSTREAM:?set OMB_OLLAMA_UPSTREAM to the host:port of the Ollama server}"
+  omb:
+    ports:
+      - "127.0.0.1:11435:11435"
+    environment:
+      OMB_VM_AGENT_URL: "${OMB_VM_AGENT_URL:?set OMB_VM_AGENT_URL to the private http URL of the host VM agent}"
+      OMB_VM_AGENT_TOKEN_FILE: "/run/secrets/vm-agent-token"
+    volumes:
+      # The token is mounted as one read-only file. Keep the file 0600 and owned by the server's user (uid 1001), in a
+      # directory used for nothing else; never 0644.
+      - type: bind
+        source: "${OMB_VM_AGENT_TOKEN_SOURCE:?set OMB_VM_AGENT_TOKEN_SOURCE to the host path of the agent token file}"
+        target: /run/secrets/vm-agent-token
+        read_only: true

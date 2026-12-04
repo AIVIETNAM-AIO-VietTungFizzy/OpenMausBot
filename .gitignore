@@ -44,3 +44,5 @@ deploy/podman/.env
 deploy/podman/.env.*
 !deploy/podman/.env.example
 /.env
+extension/dist/
+extension/dist-test/

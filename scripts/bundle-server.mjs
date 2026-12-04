@@ -88,6 +88,8 @@ const STANDALONE_ENTRIES = [
   // the bot box (server/bot-box): the in-box bridge and the probe run inside a box
   "bot-box/box-bridge.ts",
   "bot-box/box-probe.ts",
+  // run by hand before going back to a release without the companion extension
+  "browser/extension/rollback-check.ts",
   // the meeting bot, copied to a cloud computer and run there with its own Node
   "meetings/meetbot.ts",
 ];

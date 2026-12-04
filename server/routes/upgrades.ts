@@ -15,11 +15,22 @@ export interface PendingUpgrade {
   release(): void;
 }
 
+/** An upgrade to a public path: nothing has authenticated it, and the request handler never sees it. */
+export interface PublicUpgrade extends PendingUpgrade {
+  /** No listener of this server accepted it: it came through a phone's relayed stream. */
+  readonly relayed: boolean;
+  /** Answers with this HTTP status and ends the connection. */
+  refuse(status: number): void;
+}
+
 type Handle = (req: IncomingMessage, res: ServerResponse) => Promise<unknown>;
 
 export interface Upgrades {
   /** Upgrades to a path `owns` accepts reach the request handler; any other is answered 404. */
   route(owns: (path: string) => boolean): void;
+  /** Security: upgrades to a path `owns` accepts go to `handler` instead of the request handler, so no session, cookie
+   * or local-request trust is read for them. The handler is the only gate. */
+  routePublic(owns: (path: string) => boolean, handler: (req: IncomingMessage, upgrade: PublicUpgrade) => void): void;
   attach(server: Server, handle: Handle): void;
   /** One upgrade from a stream no listener accepted: a phone's end-to-end encrypted relay stream, which answers the
    * Socket calls a handshake makes (setTimeout, setNoDelay, setKeepAlive; companion/src/e2e/origin.ts). */
@@ -31,10 +42,11 @@ export interface Upgrades {
 
 export function createUpgrades(): Upgrades {
   const owners: Array<(path: string) => boolean> = [];
+  const open: Array<{ owns: (path: string) => boolean; handler: (req: IncomingMessage, upgrade: PublicUpgrade) => void }> = [];
   const pending = new Map<IncomingMessage, PendingUpgrade>();
   let stopped = false;
 
-  function accept(req: IncomingMessage, duplex: Duplex, head: Buffer, handle: Handle): void {
+  function accept(req: IncomingMessage, duplex: Duplex, head: Buffer, handle: Handle, relayed = true): void {
     if (stopped) { duplex.destroy(); return; }
     const socket = duplex as Socket;
     const res = new ServerResponse(req);
@@ -46,7 +58,8 @@ export function createUpgrades(): Upgrades {
     let path: string;
     try { path = new URL(req.url ?? "", "http://localhost").pathname; }
     catch { res.writeHead(400).end(); return; }
-    if (!owners.some((owns) => owns(path))) { res.writeHead(404).end(); return; }
+    const publicRoute = open.find((route) => route.owns(path));
+    if (!publicRoute && !owners.some((owns) => owns(path))) { res.writeHead(404).end(); return; }
     // Keep reading while auth awaits, so a closed tab's FIN is observed; buffer any eagerly sent WebSocket bytes.
     const upgrade: PendingUpgrade = { socket, head, release: () => socket.off("data", buffer) };
     const buffer = (data: Buffer) => {
@@ -60,6 +73,16 @@ export function createUpgrades(): Upgrades {
     const timeout = setTimeout(() => socket.destroy(), HANDSHAKE_MS);
     timeout.unref();
     socket.once("close", () => clearTimeout(timeout));
+    if (publicRoute) {
+      const release = upgrade.release;
+      try {
+        publicRoute.handler(req, { ...upgrade, get head() { return upgrade.head; }, relayed, refuse: (status) => void res.writeHead(status).end(),
+          release: () => { clearTimeout(timeout); release(); res.detachSocket(socket); } });
+      } catch {
+        if (!res.headersSent) res.writeHead(500).end();
+      }
+      return;
+    }
     void handle(req, res).catch(() => {
       if (!res.headersSent) res.writeHead(500).end();
       else socket.destroy();
@@ -70,13 +93,16 @@ export function createUpgrades(): Upgrades {
     route(owns) {
       owners.push(owns);
     },
+    routePublic(owns, handler) {
+      open.push({ owns, handler });
+    },
     attach(server, handle) {
       server.on("upgrade", (req: IncomingMessage, socket: Duplex, head: Buffer) => {
         if (!(socket instanceof Socket)) { socket.destroy(); return; }
-        accept(req, socket, head, handle);
+        accept(req, socket, head, handle, false);
       });
     },
-    accept,
+    accept: (req, socket, head, handle) => accept(req, socket, head, handle, true),
     pending(req) {
       return pending.get(req);
     },

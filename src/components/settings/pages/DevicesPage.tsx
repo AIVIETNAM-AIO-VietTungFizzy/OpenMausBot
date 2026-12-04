@@ -24,6 +24,8 @@ import { PhoneControls } from "../../PairedPhones";
 import { OpenCodeRow, PairPhoneSteps, ReachSection, RouteNotices, setCompanionTailscale, shouldResumePausedAddress, type PairAsk } from "../../PhoneDevicesSection";
 import { companionAccountBridge, usePhoneSetupController } from "../../PhoneSetupFlow";
 import { canPairDevices, pairingBlockedReason } from "../../ServerPairingCard";
+import { BrowserDevicesSection } from "../../BrowserDevicesSection";
+import { AdminOnly } from "../../AdminOnly";
 import { SettingsGroup, SettingsMark } from "../../SettingsPrimitives";
 import { PlaceBadge } from "../SettingsNav";
 import { SettingsSkeletonCard } from "../SettingsStates";
@@ -347,6 +349,7 @@ export function DevicesPage() {
       ? <AlwaysOnHomeSection c={c} state={state} blocked={blocked} onAddPhone={() => startPhone(null)}
         onAddComputer={() => startAdding("computer", "[data-always-on-add-computer]")} onConnect={() => startAdding("server", "[data-always-on-connect]")} />
       : <span data-settings-block="always-on" className="contents" />)}
+    <AdminOnly><BrowserDevicesSection /></AdminOnly>
     <OtherPlacesSection devices={devices} />
     {updateAll.dialog}
   </>;

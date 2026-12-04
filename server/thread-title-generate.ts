@@ -4,6 +4,7 @@ import { titleFromLlm } from "./store.ts";
 import { threadTitlePrompt, type ThreadTitleSource } from "./thread-title.ts";
 
 export const THREAD_TITLE_TIMEOUT_MS = 30_000;
+const TITLE_WORKLOAD: TextGenerationOptions["workload"] = { workloadClass: "background", source: "helper", taskId: "thread-title" };
 
 /** The slot is held until the provider settles, even if the caller has already timed out. */
 export async function generateThreadTitle(
@@ -24,8 +25,8 @@ export async function generateThreadTitle(
     }, timeoutMs);
     void slots.run(async () => {
       expiry.signal.throwIfAborted();
-      const reply = await provider.generateText!(prompt, source === "call" ? { signal: expiry.signal }
-        : { signal: expiry.signal, timeoutMs, maxOutputTokens: 512, finalTextOnly: true });
+      const reply = await provider.generateText!(prompt, source === "call" ? { signal: expiry.signal, workload: TITLE_WORKLOAD }
+        : { signal: expiry.signal, timeoutMs, maxOutputTokens: 512, finalTextOnly: true, workload: TITLE_WORKLOAD });
       if (expiry.signal.aborted) return;
       const title = titleFromLlm(reply);
       if (title === null) warn("rejected-output");

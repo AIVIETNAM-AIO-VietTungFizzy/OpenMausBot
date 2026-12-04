@@ -274,7 +274,7 @@ export interface RoutineManagerOptions {
     threadId: string,
     outcome?: { status: "stopped" | "limit-reached"; detail: string },
   ) => Promise<void>;
-  onRunChanged?: (run: RoutineRun) => void;
+  onRunChanged?: (run: RoutineRun) => void; admitBackground?: (run: RoutineRun) => boolean;
   /** The thread's engine session will resume holding this message, so a second start need not send it again. */ promptSaid?: (threadId: string, prompt: string) => boolean;
   onRunFailed?: (run: RoutineRun, alert?: RoutineAlert | null) => void;
   onRunDeferred?: (run: RoutineRun, alert?: RoutineAlert) => void;
@@ -1136,7 +1136,7 @@ export class RoutineManager {
         const held = (triggerSource === "schedule" || run.sameConversation) && this.runs.some(other =>
           other.id !== run.id && other.routineId === run.routineId && (["running", "waiting"].includes(other.status) || this.options.turnLive?.(other) === true)) ||
           this.runs.some((other) => other.routineId === run.routineId && this.slowStops.holds(other.threadId));
-        const state = held ? "busy" : this.targetState(run);
+        const target = held ? "busy" : this.targetState(run), state = target === "ready" && this.options.admitBackground?.(cloneRun(run)) === false ? "busy" : target;
         if (state === "busy") {
           if (run.deferredAt == null) {
             run.deferredAt = now;

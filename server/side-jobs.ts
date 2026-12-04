@@ -1,6 +1,7 @@
 // Privacy invariants: the helper model is unset by default, never replaces an engine that can write the job itself, and
 // never writes for a bot whose own engine is disallowed or whose helperModel switch is anything but absent or true.
 import { randomUUID } from "node:crypto";
+import { classifiedCall, sideJobWorkload } from "./workload/classify.ts";
 import { z } from "zod";
 
 import { helperModelAllowed } from "../shared/wire.ts";
@@ -212,8 +213,9 @@ export function createSideJobs(deps: SideJobsDeps): SideJobs {
     const refused = deps.smallModels.refused(own.instanceId);
     const light = deps.lightModel?.(own, refused);
     if (!light || (deps.modelAllowed && !deps.modelAllowed({ instanceId: own.instanceId, model: light.model }))) return null;
-    const call = (light.call === "text" ? own.generateText : own.generateMemoryText)?.bind(own);
-    if (!call) return null;
+    const plain = (light.call === "text" ? own.generateText : own.generateMemoryText)?.bind(own);
+    if (!plain) return null;
+    const call = classifiedCall(plain, sideJobWorkload("suggested-reply", bot.id));
     const pinned: TextGenerationOptions = { model: light.model, fallback: { model: light.model, refused, onRefused: (model) => deps.smallModels.remember(own.instanceId, model) } };
     return { via: "engine", generateText: rememberRefusal(booked("suggested-reply", bot, own, call, { kind: "bot", botId: bot.id }, () => pinned), own, light.model) };
   };
@@ -331,7 +333,9 @@ export function createSideJobs(deps: SideJobsDeps): SideJobs {
     if (selectedMemory && (!own.openRouter || !own.enabled || !own.generateText)) return null;
     // The review's changes are written with the bot's own skill tools, whoever read the conversation.
     if (job === "skill-review" && own.adapter.capabilities.agentsMcp !== true) return null;
-    const call = ownCall(job, own);
+    const workload = sideJobWorkload(job, bot.id);
+    const plain = ownCall(job, own);
+    const call = plain && classifiedCall(plain, workload);
     if (call) {
       // The summary belongs to a turn that already passed the spend limit and is not booked on its own.
       if (job === "compaction") return { via: "engine", generateText: call };
@@ -354,7 +358,7 @@ export function createSideJobs(deps: SideJobsDeps): SideJobs {
     if (!helper) return null;
     const model = helper.model ?? (job === "thread-title" && deps.modelAllowed ? helper.instance.models.default : undefined);
     if (job === "thread-title" && deps.modelAllowed && (!model || !deps.modelAllowed({ instanceId: helper.instance.instanceId, model }))) return null;
-    return { via: "helper", generateText: booked(job, bot, helper.instance, helper.call, { kind: "helper", botId: bot.id, job }, () => (model ? { model } : {})) };
+    return { via: "helper", generateText: booked(job, bot, helper.instance, classifiedCall(helper.call, workload), { kind: "helper", botId: bot.id, job }, () => (model ? { model } : {})) };
   }
   return {
     text: (job, botId, at = {}) => queued(job, find(job, botId, at)),

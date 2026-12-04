@@ -71,6 +71,30 @@ describe("browser profile manager", () => {
     expect(html).not.toContain("act inside your real Chrome");
   });
 
+  it("offers My Chrome (Extension) only where the server has it on, and says what a profile on it means", () => {
+    expect(renderToStaticMarkup(createElement(BrowserProfilesManager))).not.toContain("My Chrome (Extension)");
+    fixture.engine = { kind: "engine", myChrome: false, extension: { enabled: true, devicesOnline: 0, profiles: [] } };
+    const offered = renderToStaticMarkup(createElement(BrowserProfilesManager));
+    expect(offered).toContain('<option value="" selected="">Built-in</option>');
+    expect(offered).toContain('<option value="extension">My Chrome (Extension)</option>');
+    expect(offered).toContain("Signed-in sites");
+    fixture.engine = { kind: "engine", myChrome: false, extension: { enabled: true, devicesOnline: 1, profiles: ["work"] } };
+    for (const html of [renderToStaticMarkup(createElement(BrowserProfilesManager)), renderToStaticMarkup(createElement(BrowserProfilesManager, { bot }))]) {
+      expect(html).toContain("act only in a tab you allow from the OpenMausBot extension");
+      expect(html).not.toContain("Signed-in sites");
+    }
+    expect(renderToStaticMarkup(createElement(BrowserProfilesManager))).toContain('<option value="extension" selected="">My Chrome (Extension)</option>');
+  });
+
+  it("keeps a profile listed for the extension visible as such while the feature is off, and offers it to no other profile", () => {
+    fixture.profiles = [{ id: "work", name: "Work" }, { id: "plain", name: "Plain" }];
+    fixture.engine = { kind: "engine", myChrome: false, extension: { enabled: false, devicesOnline: 0, profiles: ["work"] } };
+    const html = renderToStaticMarkup(createElement(BrowserProfilesManager));
+    expect(html.match(/value="extension"/g)).toHaveLength(1);
+    expect(html).toContain('<option value="extension" disabled="" selected="">My Chrome (Extension)</option>');
+    expect(html).toContain("which is turned off on this server");
+  });
+
   it("says plainly that a My Chrome profile's bots act in the person's real, signed-in Chrome", () => {
     fixture.profiles = [{ id: "work", name: "Work", browser: "chrome" }];
     const html = renderToStaticMarkup(createElement(BrowserProfilesManager));

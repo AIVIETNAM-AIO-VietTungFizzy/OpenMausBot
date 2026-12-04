@@ -7,6 +7,8 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 import { augmentedPath, resolveCliSpawn } from "./env-path.ts";
+import { agentExec, agentLifecycle, agentRuntimeStatus } from "./vm-agent-client.ts";
+import { viewerPassword, viewerUrl } from "./local-vm-viewer.ts";
 import { workspacePreparationDockerfile } from "./container-workspace.ts";
 import { DATA_DIR } from "./config.ts";
 import {
@@ -256,11 +258,13 @@ async function readContainerRuntimeStatus(runner: CommandRunner, platform: NodeJ
   const available = candidates.filter((_, index) => present[index]);
   const healthy = await Promise.all(available.map((candidate) => runtimeHealthy(runner, candidate)));
   const healthyIndex = healthy.indexOf(true);
-  return {
+  const cli = {
     runtime: healthyIndex >= 0 ? available[healthyIndex] : (available[0] ?? null),
     available,
     daemonUp: healthyIndex >= 0,
   };
+  // A server without a container CLI (the harness image) asks the host VM agent, when one is configured.
+  return (cli.runtime === null || !cli.daemonUp) && runner === sh ? ((await agentRuntimeStatus()) ?? cli) : cli;
 }
 
 export interface ContainerComputerStatus {
@@ -435,21 +439,6 @@ function inspectedImage(stdout: string, runtime: Runtime): {
       : image?.Config?.Labels ?? image?.config?.Labels ?? image?.config?.labels ?? image?.configuration?.labels,
     id: normalizeImageId(image?.Id ?? image?.id ?? image?.configuration?.descriptor?.digest),
   };
-}
-
-function viewerPassword(env: string[] | Record<string, string> | undefined): string | null {
-  if (Array.isArray(env)) {
-    return env.find((entry) => entry.startsWith("VNC_PW="))?.slice("VNC_PW=".length) || null;
-  }
-  return env?.VNC_PW || null;
-}
-
-function viewerUrl(password: string | null, port: number | null): string {
-  if (!port) return "";
-  const base = `http://127.0.0.1:${port}/vnc.html`;
-  if (!password) return base;
-  const fragment = new URLSearchParams({ autoconnect: "true", resize: "scale", password });
-  return `${base}#${fragment.toString()}`;
 }
 
 export function cuaExecArgs(
@@ -848,8 +837,12 @@ export async function containerComputerAction(
   platform: NodeJS.Platform = process.platform,
   target: LocalVmTarget = SHARED_LOCAL_VM_TARGET,
   resources: DesktopResources = DEFAULT_DESKTOP_RESOURCES,
+  options: { activeTurn?: boolean } = {},
 ): Promise<ContainerComputerStatus> {
   if (runner === sh && platform === process.platform) screenshotStatusCache.delete(target.key);
+  // Start and stop go through the host VM agent when one is configured (see agentLifecycle).
+  const viaAgent = runner === sh && (await agentLifecycle(target.key, action, options.activeTurn === true));
+  if (viaAgent) return containerComputerStatus(runner, platform, target);
   const before = await containerComputerStatus(runner, platform, target);
   const runtime = before.runtime;
   if (!runtime) throw Object.assign(new Error(before.problem ?? "No container runtime is installed"), { status: 409 });
@@ -1043,7 +1036,7 @@ const defaultExecRunner: ContainerExecRunner = async (command, args, options) =>
 
 /** The limit is enforced inside the container, so a runaway process is really stopped. */
 export async function containerExec(
-  target: Pick<LocalVmTarget, "containerName">,
+  target: Pick<LocalVmTarget, "containerName"> & { key?: LocalVmTarget["key"] },
   command: string,
   options: { timeoutSeconds?: number; runtime?: Runtime; exec?: ContainerExecRunner } = {},
 ): Promise<ContainerExecResult> {
@@ -1052,9 +1045,12 @@ export async function containerExec(
   if (options.timeoutSeconds !== undefined && !Number.isFinite(options.timeoutSeconds)) {
     throw Object.assign(new Error("timeout_seconds must be finite"), { status: 400 });
   }
+  const seconds = Math.min(Math.max(Math.floor(options.timeoutSeconds ?? EXEC_DEFAULT_SECONDS), 1), EXEC_MAX_SECONDS);
+  // A Local VM run by the host VM agent executes there (see agentExec).
+  const viaAgent = await agentExec(target.key, command, seconds);
+  if (viaAgent) return viaAgent;
   const runtime = options.runtime ?? (await containerRuntimeStatus()).runtime;
   if (!runtime) throw Object.assign(new Error("No container runtime is available for the Local VM"), { status: 409 });
-  const seconds = Math.min(Math.max(Math.floor(options.timeoutSeconds ?? EXEC_DEFAULT_SECONDS), 1), EXEC_MAX_SECONDS);
   const result = await (options.exec ?? defaultExecRunner)(
     runtime,
     [

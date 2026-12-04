@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>OpenMausBot: approved sites</title>
+<style>
+  body { font: 14px/1.5 system-ui, sans-serif; margin: 24px; max-width: 560px; color: #1c1b1f; }
+  h1 { font-size: 18px; }
+  input, button { font: inherit; padding: 6px 8px; }
+  input { width: 320px; }
+  li { margin: 6px 0; }
+  .muted { color: #5f5b62; }
+  .error { color: #b3261e; }
+</style>
+</head>
+<body>
+<h1>Sites a bot may act on</h1>
+<p class="muted">A bot can only be allowed a tab on a site listed here. The list is kept in this browser only; the server cannot change it. Use it for low-risk sites: a bot's clicks and typing look the same to a site as yours.</p>
+<form id="add"><input id="origin" placeholder="app.example.com" autocomplete="off"> <button>Approve site</button></form>
+<p id="message" class="error"></p>
+<ul id="list"></ul>
+<script src="options.js"></script>
+</body>
+</html>

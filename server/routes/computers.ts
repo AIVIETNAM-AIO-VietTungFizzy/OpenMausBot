@@ -334,7 +334,10 @@ export function createComputerRoutes(deps: ComputerRouteDeps): RouteHandler {
       else localVmLifecycleBusy.add(SHARED_LOCAL_VM_TARGET.key);
       try {
         if (action === "remove") await keepSignInsBeforeRemove(SHARED_LOCAL_VM_TARGET);
-        const status = await containerComputerAction(action, undefined, undefined, SHARED_LOCAL_VM_TARGET, localVmResources(cfg));
+        // The lease checks above refused stop/remove while a bot turn holds
+        // the VM, so a person-driven stop here is the authorizing party: the
+        // host agent treats this as the active-turn confirmation it requires.
+        const status = await containerComputerAction(action, undefined, undefined, SHARED_LOCAL_VM_TARGET, localVmResources(cfg), action === "start" || action === "stop" ? { activeTurn: true } : {});
         if (action === "run" || action === "start") {
           localVmSeen.add(SHARED_LOCAL_VM_TARGET.key);
           localVmIdleFor(SHARED_LOCAL_VM_TARGET).touch();
@@ -405,7 +408,9 @@ export function createComputerRoutes(deps: ComputerRouteDeps): RouteHandler {
           }
         }
         if (action === "remove") await keepSignInsBeforeRemove(target);
-        const status = await containerComputerAction(action, undefined, undefined, target, localVmResources(cfg));
+        // Same lease-checked reasoning as the shared route above: no turn
+        // holds this VM, so the person's stop authorizes the agent call.
+        const status = await containerComputerAction(action, undefined, undefined, target, localVmResources(cfg), action === "start" || action === "stop" ? { activeTurn: true } : {});
         if (action === "run" || action === "start") {
           localVmSeen.add(target.key);
           localVmIdleFor(target).touch();
