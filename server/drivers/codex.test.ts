@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { once } from "node:events";
 import { spawn } from "node:child_process";
 import { createConnection, type AddressInfo } from "node:net";
@@ -24,12 +24,13 @@ import { codexCliOverrides } from "./codex-process.ts";
 import { codexReleaseUpdate } from "./codex-update.ts";
 import { parseToml } from "../toml-lite.ts";
 import * as codexProcess from "./codex-process.ts";
-import { CODEX_SIGN_IN_EXPIRED, codexLimitFacts, codexNotSignedIn, codexSignInRefused, codexUserError } from "./codex-errors.ts";
+import { CODEX_SIGN_IN_EXPIRED, codexLimitFacts, codexNotSignedIn, codexSignInRefused, codexThreadBusyHelp, codexUserError } from "./codex-errors.ts";
 import { CODEX_USAGE_LIMIT_REACHED } from "../../shared/codex-usage-limit.ts";
+import { turnClockLine } from "../turn-clock.ts";
 import { removeTempDir } from "../testing/cleanup.ts";
 import { TEAM_TOOLS_FAILED } from "./team-tools.ts";
 import { unsupportedCallsNotice } from "./codex-unsupported-calls.ts";
-import { instructionsOverflowNotice, rebuiltSessionNotice } from "../resume-recovery.ts";
+import { busySessionNotice, instructionsOverflowNotice, rebuiltSessionNotice } from "../resume-recovery.ts";
 import { startFakeHttpMcp, type FakeHttpMcp } from "../testing/fake-http-mcp-server.ts";
 import { OWN_MCP_HTTP_ENV } from "./own-mcp-http.ts";
 import { ownMcpHttpRoutes } from "../routes/own-mcp-http.ts";
@@ -155,11 +156,11 @@ describe("CodexDriver turns (fake app-server)", () => {
   let scratch: string;
 
   const create = async (
-    opts: { mode?: string; fullAuto?: boolean; environment?: Record<string, string>; managed?: boolean; endpoint?: boolean; authMode?: "chatgpt-plan"; cli?: string } = {},
+    opts: { mode?: string; fullAuto?: boolean; environment?: Record<string, string>; managed?: boolean; endpoint?: boolean; authMode?: "chatgpt-plan"; cli?: string; instanceId?: string } = {},
   ) => {
     if (opts.mode) process.env.FAKE_CODEX_MODE = opts.mode;
     instance = await CodexDriver.create({
-      instanceId: "codex-test",
+      instanceId: opts.instanceId ?? "codex-test",
       displayName: "Codex Test",
       environment: {
         ...(opts.managed ? { HOME: scratch, USERPROFILE: scratch, CODEX_HOME: join(scratch, ".codex"), OPENMAUSBOT_COMPANY_API_KEY: "synthetic-company-fixture" } : {}),
@@ -876,6 +877,55 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n');});`)
     expect(turnText(fourth)).toContain("fourth");
   });
 
+  it("delivers team roster updates in-turn without injecting developer blocks or resetting the session", async () => {
+    await create({ mode: "resume" });
+    const baseRules = "x".repeat(35_000);
+    const send = async (dumpName: string, text: string, roster: string, cursor?: string) => {
+      process.env.FAKE_CODEX_DUMP = join(scratch, dumpName);
+      const stable = `${baseRules}${roster}`;
+      const { turnId } = await instance.adapter.sendTurn({
+        threadId: "t-roster-split",
+        text,
+        system: stable,
+        systemStable: stable,
+        systemVolatile: "",
+        systemRoster: roster,
+        ...(cursor ? { resumeCursor: cursor, recoveryText: `History\nUser: ${text}` } : {}),
+      });
+      await recorder.until((event) => event.type === "turn.completed" && event.turnId === turnId);
+      return JSON.parse(readFileSync(join(scratch, dumpName), "utf8")).calls as Array<{
+        method: string;
+        params: Record<string, unknown>;
+      }>;
+    };
+    const turnText = (calls: Array<{ method: string; params: Record<string, unknown> }>) =>
+      (calls.find((c) => c.method === "turn/start")?.params?.input as Array<{ text?: string }> | undefined)?.[0]?.text;
+
+    const r1 = "\n[TEAM ROSTER]\nBot A [id: a]\n[/TEAM ROSTER]";
+    const r2 = "\n[TEAM ROSTER]\nBot A [id: a]\nBot B [id: b]\n[/TEAM ROSTER]";
+    const r3 = "\n[TEAM ROSTER]\nBot A [id: a]\nBot B [id: b]\nBot C [id: c]\n[/TEAM ROSTER]";
+    const r4 = "\n[TEAM ROSTER]\nBot A [id: a]\nBot B [id: b]\nBot C [id: c]\nBot D [id: d]\n[/TEAM ROSTER]";
+
+    const first = await send("roster-1.json", "one", r1);
+    const second = await send("roster-2.json", "two", r1, "codex-thread-1");
+    const third = await send("roster-3.json", "three", r2, "codex-thread-1");
+    const fourth = await send("roster-4.json", "four", r3, "codex-thread-1");
+    const fifth = await send("roster-5.json", "five", r4, "codex-thread-1");
+    const cleared = await send("roster-6.json", "six", "", "codex-thread-1");
+
+    for (const calls of [first, second, third, fourth, fifth, cleared]) {
+      expect(calls.some((c) => c.method === "thread/inject_items")).toBe(false);
+    }
+    expect(recorder.events.filter((e) => e.type === "turn.retrying" && e.reason === "instruction_overflow")).toEqual([]);
+    expect(recorder.events.filter((e) => e.type === "runtime.notice")).toEqual([]);
+    expect(turnText(first)).toBe("one");
+    expect(turnText(second)).toBe("two");
+    expect(turnText(third)).toBe(`The team roster changed since this session started. It replaces the roster in your instructions:\n\n${r2.trim()}\n\nthree`);
+    expect(turnText(fourth)).toContain("Bot C [id: c]");
+    expect(turnText(fifth)).toContain("Bot D [id: d]");
+    expect(turnText(cleared)).toBe("The team roster in your instructions is out of date: it has no members now.\n\nsix");
+  });
+
   it("replaces a resumed thread whose accumulated instruction blocks pass the provider cap with a fresh session", async () => {
     await create({ mode: "resume" });
     process.env.FAKE_CODEX_RETRY_SCALE = "0.001";
@@ -1044,6 +1094,39 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n');});`)
     expect(recorder.events.at(-1)).toMatchObject({ ok: false });
     const calls = JSON.parse(readFileSync(dump, "utf8")).calls;
     expect(calls.some((call: { method: string }) => call.method === "turn/start")).toBe(false);
+  });
+
+  it.each([
+    { approvalMode: "ask", approvalPolicy: "untrusted", approvalsReviewer: "user" },
+    { approvalMode: "auto", approvalPolicy: "on-request", approvalsReviewer: "auto_review" },
+  ] as const)("in the bot box with its seccomp filter, runs $approvalMode turns in the box's sandbox instead of Codex's own", async ({ approvalMode, approvalPolicy, approvalsReviewer }) => {
+    vi.spyOn(botBox, "enabled").mockReturnValue(true);
+    vi.spyOn(botBox, "seccomp").mockReturnValue("/data/box/seccomp.bpf");
+    await create({ mode: "resume" });
+    const dump = join(scratch, `box-sandbox-${approvalMode}.json`);
+    process.env.FAKE_CODEX_DUMP = dump;
+    await instance.adapter.sendTurn({ threadId: `t-box-sandbox-${approvalMode}`, text: "ls /", approvalMode });
+    await recorder.until((event) => event.type === "turn.completed");
+    expect(recorder.events.at(-1)).toMatchObject({ ok: true });
+    const calls = JSON.parse(readFileSync(dump, "utf8")).calls as Array<{ method: string; params: Record<string, unknown> }>;
+    expect(calls.find((call) => call.method === "thread/start")?.params).toMatchObject({ approvalPolicy, approvalsReviewer, sandbox: "workspace-write" });
+    expect(calls.find((call) => call.method === "turn/start")?.params).toMatchObject({
+      approvalPolicy, approvalsReviewer, sandboxPolicy: { type: "externalSandbox" },
+    });
+  });
+
+  it("keeps Codex's own sandbox when the box runs without a seccomp filter", async () => {
+    vi.spyOn(botBox, "enabled").mockReturnValue(true);
+    vi.spyOn(botBox, "seccomp").mockReturnValue(null);
+    await create({ mode: "resume" });
+    const dump = join(scratch, "box-no-seccomp.json");
+    process.env.FAKE_CODEX_DUMP = dump;
+    await instance.adapter.sendTurn({ threadId: "t-box-no-seccomp", text: "ls /", approvalMode: "ask" });
+    await recorder.until((event) => event.type === "turn.completed");
+    const calls = JSON.parse(readFileSync(dump, "utf8")).calls as Array<{ method: string; params: Record<string, unknown> }>;
+    expect(calls.find((call) => call.method === "turn/start")?.params).toMatchObject({
+      approvalPolicy: "on-request", sandboxPolicy: { type: "workspaceWrite" },
+    });
   });
 
   it.each([false, true].flatMap(resumed => [null, {}, { type: "dangerFullAccess" }].map(sandbox => ({ resumed, sandbox }))))("refuses an absent or mismatched resolved sandbox: %j", async ({ resumed, sandbox }) => {
@@ -1237,6 +1320,21 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n');});`)
     expect(recorder.events.some((event) => event.type === "runtime.error" && event.message.includes("cannot safely update bot instructions"))).toBe(true);
   });
 
+  it("trails the per-turn clock line, so a Codex session's first line stays the person's words", async () => {
+    vi.stubEnv("FAKE_CODEX_ECHO_INPUT", "1");
+    await create();
+    const dump = join(scratch, "clock.json");
+    process.env.FAKE_CODEX_DUMP = dump;
+    const clock = turnClockLine(Date.UTC(2026, 9, 13, 9, 30), "UTC");
+
+    await instance.adapter.sendTurn({ threadId: "t-clock-trails", text: `${clock}\n\ncut the middle` });
+    await recorder.until((event) => event.type === "turn.completed");
+
+    const seen = JSON.parse(readFileSync(dump, "utf8"));
+    const turnStart = seen.calls.find((call: { method: string }) => call.method === "turn/start");
+    expect(turnStart.params.input).toEqual([{ type: "text", text: `cut the middle\n\n${clock}` }]);
+  });
+
   it("sends current-turn images inline, so the boxed Codex never opens an attachments path", async () => {
     vi.stubEnv("FAKE_CODEX_ECHO_INPUT", "1");
     await create();
@@ -1297,10 +1395,23 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n');});`)
     expect(image).not.toHaveProperty("fromTool");
   });
 
-  it("marks an image an MCP tool's result returned as the tool's", async () => {
+  it("starts Codex with its own image tool off only for a turn that may not make pictures", async () => {
+    await create({ environment: { HOME: scratch, CODEX_HOME: join(scratch, ".codex") } });
+    const argv = async (threadId: string, noEngineImages?: true) => {
+      const dump = join(scratch, `${threadId}.json`); process.env.FAKE_CODEX_DUMP = dump;
+      const { turnId } = await instance.adapter.sendTurn({ threadId, text: "make an image", ...(noEngineImages ? { noEngineImages } : {}) });
+      await recorder.until((event) => event.type === "turn.completed" && event.turnId === turnId);
+      return (JSON.parse(readFileSync(dump, "utf8")) as { argv: string[] }).argv;
+    };
+    expect(await argv("t-person-image")).not.toContain("features.image_generation=false");
+    expect(await argv("t-routine-image", true)).toContain("features.image_generation=false");
+  });
+
+  it("marks an image a custom MCP tool's result returned as the tool's, and drops the app's own computer screenshot", async () => {
     process.env.FAKE_CODEX_MODE = "mcp-image";
     await create();
-    await instance.adapter.sendTurn({ threadId: "t-mcp-image", text: "take a screenshot" });
+    await instance.adapter.sendTurn({ threadId: "t-mcp-image", text: "take a screenshot",
+      integrations: { localComputer: { command: process.execPath, args: ["fixture-computer"], env: {}, scope: "local-computer" } } });
     await recorder.until((event) => event.type === "turn.completed");
     expect(recorder.events.filter((event) => event.type === "item.completed" && event.itemType === "assistant_image")).toEqual([
       expect.objectContaining({ data: "iVBORw0KGgo=", fromTool: true }),
@@ -1346,6 +1457,71 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n');});`)
     expect(env.CODEX_SQLITE_HOME).toBe(env.CODEX_HOME);
     expect(realpathSync(join(env.CODEX_HOME, "skills"))).toBe(realpathSync(join(codexHome, "skills")));
     expect(existsSync(join(codexHome, "sessions"))).toBe(false);
+  });
+
+  const unlinkedHome = (instanceId: string) => {
+    const personHome = join(scratch, "person-codex");
+    mkdirSync(personHome, { recursive: true });
+    writeFileSync(join(personHome, "auth.json"), "{}");
+    // A login MausBot's home kept from an earlier turn: the person's sign-in cannot be linked over it, as when
+    // Windows refuses the file link without Developer Mode, so the turn falls back to the person's own home.
+    const home = join(DATA_DIR, "providers", "codex-own", createHash("sha256").update(instanceId).digest("hex"), "codex");
+    mkdirSync(home, { recursive: true });
+    writeFileSync(join(home, "auth.json"), "a login of its own from an earlier turn");
+    return personHome;
+  };
+
+  it("keeps a turn going in the person's own Codex home when its login cannot be shared, with no notice in the chat", async () => {
+    const instanceId = "codex-test-person-home";
+    const personHome = unlinkedHome(instanceId);
+    const dump = join(scratch, "unlinked-home.json");
+    process.env.FAKE_CODEX_DUMP = dump;
+    await create({ instanceId, environment: { HOME: scratch, USERPROFILE: scratch, CODEX_HOME: personHome } });
+
+    const first = await instance.adapter.sendTurn({ threadId: "t-unlinked-home", text: "hi" });
+    await expect(recorder.until((e) => e.type === "turn.completed" && e.turnId === first.turnId)).resolves.toMatchObject({ ok: true });
+    const seen = JSON.parse(readFileSync(dump, "utf8"));
+    expect(seen.env.CODEX_HOME).toBe(personHome);
+    expect(seen.env.CODEX_SQLITE_HOME).toBeUndefined();
+
+    const second = await instance.adapter.sendTurn({ threadId: "t-unlinked-home", text: "again" });
+    await recorder.until((e) => e.type === "turn.completed" && e.turnId === second.turnId);
+    expect(recorder.events.filter((e) => e.type === "runtime.notice" && /Codex home/.test((e as { message: string }).message))).toHaveLength(0);
+  });
+
+  it("rebuilds the conversation from the chat when another Codex app holds its thread, instead of the writer-lock error", async () => {
+    const instanceId = "codex-test-busy-thread";
+    const personHome = unlinkedHome(instanceId);
+    process.env.FAKE_CODEX_RESUME_ERROR = JSON.stringify({ code: -32600, message: "thread busy-thread already has an active writer" });
+    const dump = join(scratch, "busy-thread.json");
+    process.env.FAKE_CODEX_DUMP = dump;
+    await create({ instanceId, environment: { HOME: scratch, USERPROFILE: scratch, CODEX_HOME: personHome } });
+
+    const recoveryText = "Previous messages\nUser: go on";
+    const { turnId } = await instance.adapter.sendTurn({ threadId: "t-busy-thread", text: "go on", resumeCursor: "busy-thread", recoveryText });
+    await expect(recorder.until((e) => e.type === "turn.completed" && e.turnId === turnId)).resolves.toMatchObject({ ok: true });
+
+    const seen = JSON.parse(readFileSync(dump, "utf8"));
+    expect(seen.env.CODEX_HOME).toBe(personHome);
+    expect(seen.calls.map((call: { method: string }) => call.method))
+      .toEqual(["initialize", "initialized", "config/read", "thread/resume", "thread/start", "turn/start"]);
+    expect(seen.calls.find((call: { method: string }) => call.method === "turn/start").params.input).toEqual([{ type: "text", text: recoveryText }]);
+    expect(recorder.events.filter((e) => e.type === "session.started" && e.turnId === turnId)).toMatchObject([{ sessionId: "codex-thread-1", rebuilt: true }]);
+    expect(recorder.events.filter((e) => e.type === "runtime.notice" && e.turnId === turnId).map((e) => (e as { message: string }).message))
+      .toContain(busySessionNotice("Codex"));
+    expect(recorder.events.some((e) => e.type === "runtime.error" && e.message.includes("already has an active writer"))).toBe(false);
+  });
+
+  it("explains an active-writer conflict for a turn that cannot rebuild", async () => {
+    const personHome = join(scratch, "person-codex-error");
+    mkdirSync(personHome, { recursive: true });
+    writeFileSync(join(personHome, "auth.json"), "{}");
+    process.env.FAKE_CODEX_RESUME_ERROR = JSON.stringify({ code: -32600, message: "thread busy-thread already has an active writer" });
+    await create({ environment: { HOME: scratch, USERPROFILE: scratch, CODEX_HOME: personHome } });
+
+    await instance.adapter.sendTurn({ threadId: "t-busy-no-recovery", text: "go on", resumeCursor: "busy-thread" });
+    await expect(recorder.until((e) => e.type === "runtime.error")).resolves.toMatchObject({ message: codexThreadBusyHelp() });
+    await expect(recorder.until((e) => e.type === "turn.completed")).resolves.toMatchObject({ ok: false });
   });
 
   it("mounts connected apps without placing credential values in argv", async () => {
@@ -2355,6 +2531,101 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n');});`)
     expect(instance.adapter.capabilities.nativeCompaction).toBe(true);
   });
 
+  it("turns on Codex's own task list and shows each changed list as one finished step with a checklist", async () => {
+    const first = [{ step: "Read the brief", status: "completed" }, { step: "Write the tests", status: "inProgress" }, { step: "Ship it", status: "pending" }];
+    const done = first.map((entry) => ({ ...entry, status: "completed" }));
+    process.env.FAKE_CODEX_PLANS = JSON.stringify([first, first, done]);
+    const dump = join(DATA_DIR, "plan-dump.json");
+    try {
+      await create({ environment: { FAKE_CODEX_DUMP: dump } });
+      await instance.adapter.sendTurn({ threadId: "t-plan", text: "go" });
+      await recorder.until((e) => e.type === "turn.completed");
+    } finally {
+      delete process.env.FAKE_CODEX_PLANS;
+    }
+    expect(JSON.parse(readFileSync(dump, "utf8")).argv).toContain("tools.update_plan.enabled=true");
+    const plans = recorder.events.filter((e) => e.type === "item.started" && "title" in e && e.title === "update_plan");
+    expect(plans.map((e) => (e as { input?: string }).input)).toEqual([
+      "- [x] Read the brief\n- [~] Write the tests\n- [ ] Ship it",
+      "- [x] Read the brief\n- [x] Write the tests\n- [x] Ship it",
+    ]);
+    for (const plan of plans) {
+      const itemId = (plan as { itemId: string }).itemId;
+      expect(recorder.events).toContainEqual(expect.objectContaining({ type: "item.completed", itemType: "tool", itemId, ok: true }));
+    }
+  });
+
+  it("retains the post-compaction receipt state and finishes the turn if updating the receipt fails during compaction", async () => {
+    const errorLog = vi.spyOn(console, "error").mockImplementation(() => {});
+    process.env.FAKE_CODEX_COMPACTION = "1";
+    try {
+      await create();
+      const threadId = "t-compaction-receipt";
+      const stable = "Stable rules.\n[TEAM ROSTER]\nBot A [id: a]\n[/TEAM ROSTER]";
+      const roster = "\n[TEAM ROSTER]\nBot A [id: a]\n[/TEAM ROSTER]";
+      const { turnId } = await instance.adapter.sendTurn({
+        threadId,
+        text: "carry on",
+        system: stable,
+        systemStable: stable,
+        systemVolatile: "Memory: keep quiet.",
+        systemRoster: roster,
+      });
+      await expect(recorder.until((e) => e.type === "turn.completed" && e.turnId === turnId)).resolves.toMatchObject({ ok: true });
+      expect(recorder.events.filter((e) => e.type === "context.compacted" && e.turnId === turnId)).toHaveLength(1);
+      const started = recorder.events.find((e) => e.type === "session.started" && e.turnId === turnId) as { sessionId: string } | undefined;
+      const receiptPath = join(DATA_DIR, "codex-instructions", `${createHash("sha256").update(JSON.stringify([threadId, started!.sessionId])).digest("hex")}.sha256`);
+      const receipt = JSON.parse(readFileSync(receiptPath, "utf8"));
+      expect(receipt.volatile).toBeUndefined();
+      expect(receipt.injected).toBe(`${stable}${codexSandboxSuffix}`.length);
+
+      // Replacing the receipt file with a directory right before turn/start makes noteCodexCompaction throw EISDIR;
+      // the driver must log it, still emit context.compacted, and finish the turn cleanly.
+      const brokenThread = "t-compaction-write-error";
+      const brokenReceiptPath = join(DATA_DIR, "codex-instructions", `${createHash("sha256").update(JSON.stringify([brokenThread, "codex-thread-1"])).digest("hex")}.sha256`);
+      rmSync(brokenReceiptPath, { recursive: true, force: true });
+      await create({ mode: "resume" });
+      let corruptOnStart = false;
+      const off = instance.adapter.onEvent((event) => {
+        if (corruptOnStart && event.type === "session.started" && event.threadId === brokenThread) {
+          corruptOnStart = false;
+          rmSync(brokenReceiptPath, { force: true });
+          mkdirSync(brokenReceiptPath, { recursive: true });
+        }
+      });
+      try {
+        delete process.env.FAKE_CODEX_COMPACTION;
+        const { turnId: secondTurnId } = await instance.adapter.sendTurn({
+          threadId: brokenThread,
+          text: "seed receipt",
+          system: "Rules.",
+          systemStable: "Rules.",
+          systemVolatile: "",
+        });
+        await expect(recorder.until((e) => e.type === "turn.completed" && e.turnId === secondTurnId)).resolves.toMatchObject({ ok: true });
+        process.env.FAKE_CODEX_COMPACTION = "1";
+        corruptOnStart = true;
+        const { turnId: thirdTurnId } = await instance.adapter.sendTurn({
+          threadId: brokenThread,
+          text: "compact with broken receipt",
+          system: "Rules.",
+          systemStable: "Rules.",
+          systemVolatile: "",
+          resumeCursor: "codex-thread-1",
+        });
+        await expect(recorder.until((e) => e.type === "turn.completed" && e.turnId === thirdTurnId)).resolves.toMatchObject({ ok: true });
+        expect(recorder.events.filter((e) => e.type === "context.compacted" && e.turnId === thirdTurnId)).toHaveLength(1);
+        expect(errorLog).toHaveBeenCalledWith(expect.stringContaining("could not update instruction receipt after compaction"));
+      } finally {
+        off();
+        rmSync(brokenReceiptPath, { recursive: true, force: true });
+      }
+    } finally {
+      errorLog.mockRestore();
+      delete process.env.FAKE_CODEX_COMPACTION;
+    }
+  });
+
   it("streams a running command's output to the bus, and names its app-server while the turn runs", async () => {
     const gate = join(scratch, "command-done");
     Object.assign(process.env, { FAKE_CODEX_COMMAND: "/bin/zsh -lc 'pnpm test'", FAKE_CODEX_COMMAND_OUTPUT: JSON.stringify(["RUN v3\n", " ✓ a.test.ts\n"]), FAKE_CODEX_COMMAND_GATE: gate });
@@ -2470,6 +2741,7 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n');});`)
       expect(seen.env.OPENAI_API_KEY).toBeUndefined();
       expect(seen.env.OPENMAUSBOT_CHATGPT_TOKEN).toBe(plan ? "synthetic-chatgpt-token" : undefined);
       expect(JSON.stringify({ argv: seen.argv, calls: seen.calls })).not.toContain("synthetic-chatgpt-token");
+      expect(seen.argv.includes("features.image_generation=false")).toBe(plan);
       if (plan) {
         expect(seen.env.CODEX_HOME.startsWith(join(DATA_DIR, "providers", "chatgpt-plan") + sep)).toBe(true);
         expect(seen.env.CODEX_HOME).not.toBe(join(scratch, ".codex"));
@@ -3019,8 +3291,8 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n');});`)
     expect(recorder.events.filter((event) => event.type === "turn.retrying")).toHaveLength(mode === "happy" ? 0 : 1);
   });
 
-  it("fails before user submission if native instruction updates are unsupported", async () => {
-    await create({ mode: "instructions-unsupported" });
+  it.each(["instructions-unsupported", "instructions-unknown-variant"])("fails before user submission if native instruction updates are unsupported (%s)", async (mode) => {
+    await create({ mode });
     const dump = join(scratch, "unsupported.json");
     process.env.FAKE_CODEX_DUMP = dump;
     await instance.adapter.sendTurn({ threadId: "t-old-codex", text: "go", system: "rules", resumeCursor: "old-session" });
@@ -3471,7 +3743,7 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n');});`)
     });
   });
 
-  it("never treats a normal MCP input form as a Full access permission", async () => {
+  it("asks a normal MCP input form instead of treating it as a Full access permission", async () => {
     await create({ mode: "mcp-form" });
     const dump = join(scratch, "mcp-form.json");
     process.env.FAKE_CODEX_DUMP = dump;
@@ -3481,14 +3753,19 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n');});`)
       text: "configure the service",
       approvalMode: "full",
     });
+    const opened = await recorder.until((event) => event.type === "request.opened");
+    expect(opened).toMatchObject({
+      requestType: "question",
+      requiresExplicitApproval: true,
+      declinable: true,
+      summary: "example: Which project should it use?",
+    });
+    expect((opened as { questions: unknown }).questions).toEqual([expect.objectContaining({ question: "project", options: [] })]);
+    await instance.adapter.respondToRequest("t-mcp-form", opened.requestId!, { behavior: "answer", message: "omb-preview" });
     await recorder.until((event) => event.type === "turn.completed");
 
-    expect(recorder.events.some((event) => event.type === "request.opened")).toBe(false);
-    expect(JSON.parse(readFileSync(dump, "utf8")).decision).toEqual({ action: "decline" });
-    expect(recorder.events.find((event) => event.type === "runtime.notice")).toMatchObject({
-      message: "example asked for input OpenMausBot can't show yet, so the request was declined.",
-      text: { key: "chat.notice.codexElicitationDeclined", params: { server: "example" } },
-    });
+    expect(JSON.parse(readFileSync(dump, "utf8")).decision).toEqual({ action: "accept", content: { project: "omb-preview" } });
+    expect(recorder.events.some((event) => event.type === "runtime.notice")).toBe(false);
   });
 
   it("grants Codex additional permissions with their native response shape", async () => {
@@ -4399,6 +4676,9 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n');});`)
     const noBearer = "unexpected status 401 Unauthorized: Missing bearer or basic authentication in header, url: https://api.openai.com/v1/responses";
     expect(codexUserError(noBearer, "own")).toBe(codexNotSignedIn());
     expect(codexUserError(noBearer, "other")).toBe(noBearer);
+    const busy = "thread 01a1f7c2-b3ae-7802-aa96-a15555ce8e3b already has an active writer";
+    expect(codexUserError(busy, "own")).toBe(codexThreadBusyHelp());
+    expect(codexUserError(busy, "plan")).toBe(codexThreadBusyHelp());
   });
 
   it("auto-retries a transient turn/start failure, then completes with one final message", async () => {

@@ -113,7 +113,7 @@ describe.each(EXTENSION_CASES)("a profile listed for the companion extension, wi
       expect(host.usesMyChrome(profile)).toBe(false);
       expect(host.browserReady(profile)).toBe(true);
       expect(host.browserSystemPrompt(profile)).toBe(EXTENSION_BROWSER_SYSTEM_PROMPT);
-      expect(host.signedInSitesRefusal(profile)).toContain("your own Chrome");
+      expect(host.signedInSitesRefusal(profile)).toMatchObject({ errorKey: "serverError.browser.signedInSitesExtension", error: expect.stringContaining("your own Chrome") });
       expect(await host.currentBrowserSpec("ext-bot", profile)).toBeNull();
     }
     expect(await host.signedInSitesTarget({ bot: "ext-bot" })).toMatchObject({ status: 409 });

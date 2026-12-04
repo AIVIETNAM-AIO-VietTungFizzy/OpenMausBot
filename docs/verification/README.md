@@ -45,6 +45,7 @@ Use only mapped, tested commands:
 
 - [The headless command line](headless-cli.md)
 - [Chat turns](chat-turns.md)
+- [Browser WebSocket delivery and the SSE fallback](websocket-browser.md)
 - [OpenAI reply readout](openai-readout.md)
 - [Conversation context compaction](context-compaction.md)
 - [Work summaries and engine hooks](digests.md)
@@ -81,13 +82,13 @@ Use only mapped, tested commands:
 - [Phone web app installation and safe areas](phone-web-app.md)
 - [Welcome flow and guided tour](onboarding.md)
 - [Channels](channels.md)
+- [Automatic thread titles](thread-titles.md)
 - [In-chat team coordination](room-coordination.md)
 - [Question cards: a teammate's question, in its chat and the person's inbox](question-cards.md)
 - [Chief authority over additional departments](team-access.md)
 - [Engines and Doctor](engines.md)
 - [Pi shell timeout bounds and recovery after tool errors](pi-shell-timeouts.md)
 - [Cline engine and native loopback qualification](cline.md)
-- [Grok steering a running turn](grok-steering.md)
 - [Claude coordination and turn-scoped tools](claude-tool-lifecycle.md)
 - [Codex bot instructions](codex-instructions.md)
 - [Codex browser routing and native search](codex-browser-routing.md)
@@ -326,8 +327,8 @@ endpoint in Settings and its turn against the fake Claude CLI: its own
 directory, its model and routing, the token kept out of the engine list, and
 edits that keep the saved token.
 
-The [provider recovery recipe](provider-recovery.md) verifies real Grok image
-transport and Claude authentication against loopback APIs, plus scoped thread
+The [provider recovery recipe](provider-recovery.md) verifies real Claude
+authentication and OpenCode permissions against loopback APIs, plus scoped thread
 approvals and provider safety errors in an isolated desktop UI.
 
 The [automatic recovery fixture](automatic-recovery.md) checks opt-in, one-shot

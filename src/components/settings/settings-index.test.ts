@@ -6,6 +6,7 @@ import {
   ADVANCED_PAGES, LEGACY_SETTINGS, SETTINGS_INDEX, SETTINGS_PAGES, fullContext, needsAdvanced, resolveSettingsTarget, searchSettings, visiblePages,
   type SettingsContext,
 } from "./settings-index";
+import { SETTINGS_PAGE_IDS } from "./settings-pages";
 
 beforeEach(() => setLocale("en"));
 
@@ -77,9 +78,9 @@ describe("the pages", () => {
     expect(find("backups", simple)[0]).toMatchObject({ entry: { page: "transfer" }, advanced: undefined });
   });
 
-  it("finds Your other computers without Advanced mode, on this computer only", () => {
+  it("finds Let my other computers connect without Advanced mode, on this computer only", () => {
     for (const advanced of [false, true]) {
-      for (const query of ["other computers", "another computer", "tailscale", "your other", "laptop"]) {
+      for (const query of ["other computers", "another computer", "tailscale", "your other", "let my other", "laptop"]) {
         const hit = find(query, fullContext({ advanced })).find((found) => found.entry.id === "other-computers");
         expect(hit, query).toMatchObject({ entry: { page: "devices", anchor: "network" }, elsewhere: false });
         expect(hit!.advanced, query).toBeUndefined();
@@ -259,4 +260,8 @@ describe("search", () => {
       expect(SETTINGS_PAGES.some((page) => page.id === entry.page), entry.id).toBe(true);
     }
   });
+});
+
+it("the boot-light page list names every Settings page and no other", () => {
+  expect([...SETTINGS_PAGE_IDS].sort()).toEqual(SETTINGS_PAGES.map((page) => page.id).sort());
 });

@@ -16,6 +16,30 @@ export function isValidCdpTarget(value: unknown): value is string {
   return CDP_URL.test(value);
 }
 
+const LEGACY_BROWSER_PROFILE_ID = /^[A-Za-z0-9_-]{1,40}$/;
+const BROWSER_PROFILE_ID = /^[a-z0-9_-]{1,40}$/;
+
+/** A named browser session whose id selects a durable Electron partition. */
+export const browserProfileSchema = z.object({
+  // Lowercase only: Chromium partition directories collide on case-insensitive filesystems.
+  id: z.string().regex(BROWSER_PROFILE_ID).refine((id) => id !== "guest", "guest is reserved"),
+  name: z.string().trim().min(1).max(40),
+  /** "chrome" uses the person's own running Chrome (My Chrome). */
+  browser: z.literal("chrome").optional(),
+}).strict();
+
+export const legacyBrowserProfileSchema = browserProfileSchema.extend({
+  id: z.string().regex(LEGACY_BROWSER_PROFILE_ID).refine((id) => id !== "guest", "guest is reserved"),
+  partitionId: z.string().regex(LEGACY_BROWSER_PROFILE_ID).refine((id) => id !== "guest", "guest is reserved").optional(),
+  /** DevTools endpoint set only in config.json. It may contain a credential. */
+  cdpUrl: z.string().trim().max(2048).refine((value) => isValidCdpTarget(value) && (CDP_PORT.test(value) || URL.canParse(value)),
+    { message: "Enter a CDP port (1-65535) or an http(s)/ws(s) URL" }).optional(),
+}).refine((profile) => profile.cdpUrl === undefined || profile.browser === "chrome", {
+  path: ["cdpUrl"], message: "A CDP address requires a My Chrome profile",
+});
+
+export type BrowserProfile = z.output<typeof legacyBrowserProfileSchema>;
+
 export type BrowserEngineKind = "agent-browser" | "chrome";
 
 /** The companion Chrome extension, "My Chrome (Extension)". Config only, never env. A release that does not know this key
@@ -34,7 +58,7 @@ export type BrowserExtensionConfig = z.output<typeof browserExtensionConfigSchem
 export const browserEngineConfigSchema = z.object({
   attachCdpUrl: z.string().trim().max(2048).refine((value) => value === "" || isValidCdpTarget(value),
     { message: "browserEngine.attachCdpUrl must be a CDP port (1-65535) or an http(s)/ws(s) URL" }).optional(),
-  idleTimeoutMinutes: z.number().int().min(1).max(60).optional(), // an unused browser closes after this; 10 when unset, 3 on MausBot Cloud
+  idleTimeoutMinutes: z.number().int().min(0).max(60).optional(), // an unused browser closes after this in minutes (0 keeps it open; 10 when unset, 3 on MausBot Cloud)
   egress: browserEgressConfigSchema.optional(),
   /** "chrome" runs the bots' browsers on OpenMausBot's own Chrome driver, an early test; agent-browser is the default. */
   engine: z.enum(["agent-browser", "chrome"]).optional(),
@@ -46,6 +70,10 @@ export const browserEngineConfigSchema = z.object({
   /** The user agent the desktop pane presents: Electron's own ("native", the default) or without its Electron token ("cleaned"). */
   paneIdentity: z.enum(["native", "cleaned"]).optional(),
   extension: browserExtensionConfigSchema.optional(),
+});
+
+export const browserEnginePatchSchema = browserEngineConfigSchema.extend({
+  idleTimeoutMinutes: browserEngineConfigSchema.shape.idleTimeoutMinutes.nullable(),
 });
 
 export interface BrowserEngineConfig {

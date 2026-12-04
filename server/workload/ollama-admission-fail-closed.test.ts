@@ -208,12 +208,15 @@ describe("admission while the provider cannot be identified", () => {
     const t0 = Date.now();
     await s.inst.adapter.sendTurn(s.turn(0));
     await s.inst.adapter.sendTurn(s.turn(1));
-    await s.fake.waitForHeld(2);
+    // Not delayed by the scheduler: the first goes straight out; the second follows it through the driver's own
+    // one-at-a-time queue for a local server (local-server-queue.ts), which applies with or without the scheduler.
+    await s.fake.waitForHeld(1);
     const dispatchMs = Date.now() - t0;
-    s.fake.release(); s.fake.release();
-    await s.outcome("thread-0"); await s.outcome("thread-1");
+    s.fake.release(); await s.outcome("thread-0");
+    await s.fake.waitForHeld(1);
+    s.fake.release(); await s.outcome("thread-1");
     results.push({ test: "R6", maxInFlightAtProvider: s.fake.maxInFlight, schedulers: schedulerSnapshots().schedulers.length, dispatchMs });
-    expect(s.fake.maxInFlight).toBe(2);
+    expect(s.fake.maxInFlight).toBe(1);
     expect(schedulerSnapshots().schedulers.length).toBe(0);
     expect(dispatchMs).toBeLessThan(2_000);
   }, 30_000);

@@ -4,7 +4,7 @@ import { OpenAICompatDriver } from "../drivers/openai-compat.ts";
 import { recordEvents } from "../testing/events.ts";
 import { resetSchedulersForTests, schedulerSnapshots } from "./registry.ts";
 
-type ChatMode = "stream" | "http-500" | "malformed";
+type ChatMode = "stream" | "http-500" | "malformed" | "silent";
 
 interface FakeOllama {
   url: string;
@@ -71,6 +71,8 @@ async function fakeOllama(options: { answersAsOllama?: boolean; holdChats?: bool
       const answer = () => {
         if (res.destroyed) return;
         if (mode === "http-500") { res.writeHead(500, { "content-type": "application/json" }).end(JSON.stringify({ error: "boom" })); return; }
+        // Starts the reply, then says nothing more.
+        if (mode === "silent") { res.writeHead(200, { "content-type": "text/event-stream" }); res.write(sse({ content: "hel" })); return; }
         if (mode === "malformed") { res.writeHead(200, { "content-type": "text/event-stream" }); res.end("data: {not json\n\n"); return; }
         send(res, parsed.stream !== false);
       };
@@ -285,14 +287,17 @@ describe("timeouts", () => {
   it("still stops a model that goes silent once admitted, releases its slot as failed and serves the next request", async () => {
     vi.stubEnv("OPENMAUS_OPENAI_COMPAT_IDLE_TIMEOUT_MS", "1000");
     const { fake, inst, outcome } = await setup();
+    // Silent after its first words: a reply that went silent before any is resent by the turn (each resend admitted
+    // again), while one that already showed text ends the turn.
+    fake.failing.set("marker-0", "silent");
     await inst.adapter.sendTurn(turn(0));
     await inst.adapter.sendTurn(turn(1));
     await fake.waitForHeld(1);
+    fake.release();
     const silent = await outcome("thread-0");
     expect(silent.ok).toBe(false);
     await until(() => fake.closed >= 1);
-    await fake.waitForHeld(2);
-    fake.release();
+    await fake.waitForHeld(1);
     fake.release();
     expect(await outcome("thread-1")).toMatchObject({ ok: true, text: "hello" });
     expect(fake.maxInFlight).toBe(1);
@@ -308,12 +313,14 @@ describe("isolation", () => {
     const { fake, inst, outcome } = await setup({ enabled: false });
     await inst.adapter.sendTurn(turn(0));
     await inst.adapter.sendTurn(turn(1));
-    await fake.waitForHeld(2);
-    expect(fake.maxInFlight).toBe(2);
-    fake.release();
+    // Unscheduled, the driver's own one-at-a-time queue for a local server (local-server-queue.ts) still applies.
+    await fake.waitForHeld(1);
     fake.release();
     await outcome("thread-0");
+    await fake.waitForHeld(1);
+    fake.release();
     await outcome("thread-1");
+    expect(fake.maxInFlight).toBe(1);
     expect(schedulerSnapshots()).toEqual({ enabled: false, schedulers: [] });
   });
 
@@ -321,12 +328,14 @@ describe("isolation", () => {
     const { fake, inst, outcome } = await setup({ answersAsOllama: false });
     await inst.adapter.sendTurn(turn(0));
     await inst.adapter.sendTurn(turn(1));
-    await fake.waitForHeld(2);
-    expect(fake.maxInFlight).toBe(2);
-    fake.release();
+    // Unscheduled, the driver's own one-at-a-time queue for a local server (local-server-queue.ts) still applies.
+    await fake.waitForHeld(1);
     fake.release();
     await outcome("thread-0");
+    await fake.waitForHeld(1);
+    fake.release();
     await outcome("thread-1");
+    expect(fake.maxInFlight).toBe(1);
   });
 
   it("shares one slot between two engine instances that send to the same Ollama", async () => {

@@ -141,7 +141,8 @@ export interface SendTurnInput {
   /** Drivers namespace process-level resources (broker socket, CLI session) by botId too: threadIds may coincide across bots. */
   botId?: string;
   text: string;
-  /** The recall block the harness put in front of `text`; it informs this turn only, so a replay can leave it out. */
+  /** The recall block the harness put in front of `text`, for this turn. A transcript engine replays it as sent, so each
+   * later request starts with this one and the provider's prompt cache keeps matching. */
   recalled?: string;
   /** Reasserted every turn so a resumed native session cannot keep a stale, more permissive mode. */
   approvalMode?: ApprovalMode;
@@ -150,6 +151,9 @@ export interface SendTurnInput {
   approvalModeNow?: () => ApprovalMode;
   /** Fresh owner selection, independent of execution approval and resume state. */
   toolScope?: ToolScope;
+  /** The engine's own picture tools are off for this turn: no person's message started it, or today's image cap is
+   * reached. A driver whose engine makes pictures under the person's sign-in turns that tool off. */
+  noEngineImages?: true;
   /** A guest turn: no shell or command execution, no reads outside its folder. Sent only to drivers whose guestTurns is "confined". */
   guestConfined?: boolean;
   /** Work from the person's other place while it may not run commands here (server/bot-link/far-side.ts): no shell,
@@ -622,6 +626,8 @@ export interface TextGenerationOptions {
   signal?: AbortSignal;
   /** Who waits on this call; absent counts as interactive. */
   workload?: TurnWorkload;
+  /** Optional conversation thread identifier for one-shot calls tied to a thread (e.g. compaction summaries). */
+  threadId?: string;
   onUsage?: (usage: TextGenerationUsage) => void;
   /** One of this instance's models instead of the driver's quick-call choice: the helper model setting, and the setup
    * card's quick model (side-jobs.ts). */
@@ -630,6 +636,10 @@ export interface TextGenerationOptions {
   checkModel?: (model: string) => void;
   /** How long the caller will wait; drivers with their own process timer use it instead of their default. */
   timeoutMs?: number;
+  /** Output token budget, including reasoning where the provider counts it. */
+  maxOutputTokens?: number;
+  /** Return final answer text only. Empty final content is allowed. */
+  finalTextOnly?: boolean;
   /** For a bot's own engine whose driver picks a small model of its own. */
   fallback?: SmallModelFallback;
 }

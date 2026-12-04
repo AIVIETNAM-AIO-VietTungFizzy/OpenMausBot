@@ -5,6 +5,7 @@ import { signInReasonOf } from "../../shared/sign-in-outcome.ts";
 import { modelManifest } from "../model-manifest/manifest.ts";
 import { randomUUID } from "node:crypto";
 import { providerIconError } from "../../shared/provider-icon.ts";
+import { isGlmOrigin } from "../../shared/glm-provider.ts";
 import {
   assertSeparateClaudeAccount,
   configuredAccountDirectory,
@@ -28,8 +29,9 @@ import {
   withClaudeBedrockInfo,
 } from "../claude-bedrock.ts";
 import { updateClaudeCli } from "../claude-update.ts";
-import { persistableInstanceConfigs, saveConfig, withInstanceCli, type AppConfig } from "../config.ts";
+import { instanceConfigs, persistableInstanceConfigs, saveConfig, withInstanceCli, type AppConfig } from "../config.ts";
 import { addEndpoint, addEndpointSchema, changeEndpointAddress, endpointBaseUrl, endpointModelsReadable, isAddedEndpoint, localServerAlreadyAdded, withEndpointUrls } from "../openai-compat-endpoints.ts";
+import { CustomHeaderValidationError, mergeCustomHeadersPatch } from "../drivers/openai-compat-headers.ts";
 import { findOllama, probeOllama } from "../drivers/ollama.ts";
 import type { InstanceConfigMap, ModelSelection, ProviderInstance } from "../contracts.ts";
 import { removeAntigravityProfile } from "../drivers/antigravity-acp.ts";
@@ -38,6 +40,7 @@ import { findCliCandidates, resetPathCache } from "../env-path.ts";
 import type { ProviderRegistry } from "../harness/registry.ts";
 import { productName } from "../brand.ts";
 import { checkEngine, type EngineCheck } from "../engine-check.ts";
+import { botBox } from "../bot-box/box.ts";
 import { HOSTED_PROVIDER_SETTINGS_ERROR } from "../hosted-models.ts";
 import type { ProviderAuthSessions } from "../provider-auth-sessions.ts";
 import { providerIconPatchSchema, withInstanceIcon } from "../provider-icon.ts";
@@ -45,6 +48,7 @@ import { fromPairedDevice, isLoopbackHost, isProxied, ownerOrAdmin } from "../re
 import type { SessionRegistry } from "../sessions.ts";
 import type { Store } from "../store.ts";
 import type { BusyFlag, ConfigStatus } from "./config.ts";
+import { ownSignInRoute, withOwnStatus, type OwnSignInRouteDeps } from "./own-sign-in.ts";
 import { PASS, type RouteHandler } from "./table.ts";
 
 export interface InstanceRouteDeps {
@@ -69,6 +73,10 @@ export interface InstanceRouteDeps {
   checkInstance?(instance: ProviderInstance): Promise<EngineCheck>;
   /** Whether an added server lists its models (server/openai-compat-endpoints.ts); replaced in tests. */
   endpointModelsReadable?(config: { url: string; key: string; catalog?: unknown }): Promise<boolean>;
+  /** On a Team Cloud: a Claude subscription sign-in is each person's own (own-sign-in.ts). */
+  ownSignIns?: OwnSignInRouteDeps;
+  /** The bots' sandbox is required here and did not start, so no engine can start a bot (bot-box/box.ts); replaced in tests. */
+  boxRefusing?(): boolean;
 }
 
 /** The engines as a member (a client-scope session) sees them: names, models and capabilities, never the signed-in
@@ -76,6 +84,7 @@ export interface InstanceRouteDeps {
 function memberInstances(described: unknown): unknown[] {
   return (Array.isArray(described) ? described as Array<Record<string, any>> : []).map((instance) => ({
     instanceId: instance.instanceId, driverKind: instance.driverKind, displayName: instance.displayName, readOnly: true,
+    ...(instance.ownSignIn ? { ownSignIn: true, ...(instance.authentication ? { authentication: instance.authentication } : {}) } : {}),
     ...(instance.icon ? { icon: instance.icon } : {}), ...(instance.access ? { access: instance.access } : {}),
     models: instance.models, ...(instance.capabilities ? { capabilities: instance.capabilities } : {}),
     snapshot: { state: instance.snapshot?.state, ...(typeof instance.snapshot?.authenticated === "boolean" ? { authenticated: instance.snapshot.authenticated } : {}) },
@@ -123,20 +132,21 @@ export function createInstanceRoutes(deps: InstanceRouteDeps): RouteHandler {
   registry?.onWrongCli?.((instanceId, cli) => useAppCopy(instanceId, cli));
   // One updater per executable: Claude instances can share an install, and two self-updates would race its files.
   const claudeUpdatesInFlight = new Set<string>();
-  return async ({ req, res, url, path, method, auth, json, readBody }) => {
+  return async (ctx) => {
+    const { req, res, url, path, method, auth, json, readBody } = ctx;
     if (method === "GET" && path === "/api/instances/hidden") {
       const hidden = Object.entries(persistableInstanceConfigs(cfg)).filter(([, entry]) => entry.hidden === true);
       return json(res, 200, { instances: hidden.map(([instanceId, entry]) => ({ instanceId, driverKind: entry.driver, displayName: entry.displayName ?? BUILT_IN_DRIVERS.find((driver) => driver.driverKind === entry.driver)?.metadata.displayName ?? instanceId })) });
     }
     if (method === "GET" && path === "/api/instances") {
       // A member reads what picking a model and steering a turn need; a rescan and a fresh read stay the admin's.
-      if (auth.kind === "session" && !auth.scopes.includes("admin")) return json(res, 200, { instances: memberInstances(await describeInstances()) });
+      if (auth.kind === "session" && !auth.scopes.includes("admin")) return json(res, 200, { instances: memberInstances(await withOwnStatus(await describeInstances(), { auth }, deps.ownSignIns)) });
       // Rescan PATH: Windows never pushes PATH changes into a live process, so a CLI installed since launch stays invisible.
       resetPathCache();
       if (url.searchParams.get("fresh") === "1") registry.forgetSnapshots();
       // Whatever this download brings shows on the next open; the answer does not wait for it.
       void modelManifest().refreshOnDemand().catch(() => {});
-      return json(res, 200, { instances: await describeInstances() });
+      return json(res, 200, { instances: await withOwnStatus(await describeInstances(), { auth }, deps.ownSignIns) });
     }
     if (method === "GET" && path === "/api/instances/ollama") {
       if (hostedModels || !ownerOrAdmin(auth)) return json(res, 403, { error: "Only the owner of this server can look for Ollama." });
@@ -147,7 +157,9 @@ export function createInstanceRoutes(deps: InstanceRouteDeps): RouteHandler {
     }
     // How many engines could start a bot now, never which: the check an update makes that the new version still can
     // (deploy/update.sh), which a shared server lets a local caller without a session make (SERVICE_ALLOW).
+    // Where the bots' sandbox is required and did not start, none can: an update that leads there is rolled back.
     if (method === "GET" && path === "/api/health/engines") {
+      if ((deps.boxRefusing ?? (() => botBox.refusing()))()) return json(res, 200, { app: "openmausbot", engines: 0, sandbox: "refusing" });
       const described = await describeInstances();
       const available = Array.isArray(described) ? described.filter((instance) => Object(Object(instance).snapshot).state === "available").length : 0;
       return json(res, 200, { app: "openmausbot", engines: available });
@@ -212,10 +224,16 @@ export function createInstanceRoutes(deps: InstanceRouteDeps): RouteHandler {
         // Checked again here, inside the busy section, so two quick adds cannot both pass the settings check.
         const duplicate = parsed.data.catalog ? localServerAlreadyAdded(instances, parsed.data.url) : null;
         if (duplicate) return json(res, 409, { error: duplicate });
-        const added = addEndpoint(instances, parsed.data);
-        if ("error" in added) return json(res, 400, { error: added.error });
-        await persistProviderInstance(added.instanceId, instances);
-        return json(res, 201, { instanceId: added.instanceId, instances: await describeInstances() });
+        try {
+          const added = addEndpoint(instances, parsed.data);
+          if ("error" in added) return json(res, 400, { error: added.error });
+          await persistProviderInstance(added.instanceId, instances);
+          if (isGlmOrigin(parsed.data.url)) await registry.refreshModels(added.instanceId).catch(() => false);
+          return json(res, 201, { instanceId: added.instanceId, instances: await describeInstances() });
+        } catch (error) {
+          if (error instanceof CustomHeaderValidationError) return json(res, 400, { error: error.message });
+          throw error;
+        }
       } finally { providerConfigBusy.set(false); }
     }
 
@@ -330,6 +348,9 @@ export function createInstanceRoutes(deps: InstanceRouteDeps): RouteHandler {
       } finally { providerConfigBusy.set(false); }
     }
 
+    const own = await ownSignInRoute(ctx, deps.ownSignIns, { sessions, providerAuthSessions, forgetSnapshots: () => registry.forgetSnapshots(),
+      instances: async () => { const seen = await withOwnStatus(await describeInstances(), { auth }, deps.ownSignIns); return auth.kind === "session" && !auth.scopes.includes("admin") ? memberInstances(seen) : seen; } });
+    if (own !== PASS) return own;
     // Each phone has its own sign-in, so it never resumes or reads the computer's, or another phone's.
     const signInOwner = () => auth.kind === "session" ? auth.session.id
       : fromPairedDevice(req, auth) ? `companion:${String(req.headers["x-openmausbot-companion-device"] ?? "")}` : "loopback";
@@ -533,6 +554,31 @@ export function createInstanceRoutes(deps: InstanceRouteDeps): RouteHandler {
           const { replyWaitMinutes: _previous, ...rest } = (entry.config ?? {}) as Record<string, unknown>;
           entry.config = body.replyWaitMinutes === null ? rest : { ...rest, replyWaitMinutes: body.replyWaitMinutes };
         }
+        if (body.url !== undefined || body.apiKey !== undefined) {
+          if (!ownerOrAdmin(auth)) return json(res, 403, { error: "Only the owner or an admin can change a server's address or key." });
+          if (!isAddedEndpoint(instanceId, entry)) return json(res, 400, { error: "The base URL and key can be changed here for added OpenAI-compatible servers only." });
+          const changed = changeEndpointAddress(instances, instanceId, { url: body.url, apiKey: body.apiKey });
+          if ("error" in changed) return json(res, changed.status, { error: changed.error });
+          // A model list read from the server's /models is read again from the new address or with the new key.
+          const config = entry.config as { url: string; key: string; catalog?: unknown; managedModels?: unknown };
+          if ((changed.addressChanged || body.apiKey !== undefined) && !Array.isArray(config.managedModels)) detect = { url: config.url, key: config.key, catalog: config.catalog };
+        }
+        if (body.customHeaders !== undefined) {
+          if (!ownerOrAdmin(auth)) return json(res, 403, { error: "Only the owner or an admin can configure custom headers." });
+          if (entry.driver !== "openai-compat") return json(res, 400, { error: "Custom request headers are available for OpenAI-compatible instances only." });
+          const { customHeaders: previous, ...rest } = (entry.config ?? {}) as Record<string, unknown>;
+          const effectivePrevious = previous ?? (isAddedEndpoint(instanceId, entry)
+            ? undefined
+            : (instanceConfigs(cfg)[instanceId]?.config as { customHeaders?: unknown } | undefined)?.customHeaders);
+          try {
+            entry.config = body.customHeaders === null
+              ? rest
+              : { ...rest, customHeaders: mergeCustomHeadersPatch(body.customHeaders, effectivePrevious) };
+          } catch (error) {
+            if (error instanceof CustomHeaderValidationError) return json(res, 400, { error: error.message });
+            throw error;
+          }
+        }
         if (body.models !== undefined) {
           if (!isAddedEndpoint(instanceId, entry)) return json(res, 400, { ...userError("serverError.instance.modelsUnsupported") });
           const { managedModels: _previous, ...rest } = (entry.config ?? {}) as Record<string, unknown>;
@@ -542,15 +588,6 @@ export function createInstanceRoutes(deps: InstanceRouteDeps): RouteHandler {
             return json(res, 409, { ...userError("serverError.instance.defaultModelRemoved", { model: defaultModel }) });
           }
           entry.config = models.length ? { ...rest, managedModels: models } : rest;
-        }
-        if (body.url !== undefined || body.apiKey !== undefined) {
-          if (!ownerOrAdmin(auth)) return json(res, 403, { error: "Only the owner or an admin can change a server's address or key." });
-          if (!isAddedEndpoint(instanceId, entry)) return json(res, 400, { error: "The base URL and key can be changed here for added OpenAI-compatible servers only." });
-          const changed = changeEndpointAddress(instances, instanceId, { url: body.url, apiKey: body.apiKey });
-          if ("error" in changed) return json(res, changed.status, { error: changed.error });
-          // A model list read from the server's /models is read again from the new address or with the new key.
-          const config = entry.config as { url: string; key: string; catalog?: unknown; managedModels?: unknown };
-          if ((changed.addressChanged || body.apiKey !== undefined) && !Array.isArray(config.managedModels)) detect = { url: config.url, key: config.key, catalog: config.catalog };
         }
         if (body.displayName !== undefined) entry.displayName = body.displayName;
         if (body.configDir !== undefined) {

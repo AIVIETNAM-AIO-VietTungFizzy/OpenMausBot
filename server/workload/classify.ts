@@ -19,6 +19,10 @@ const WAITED_ON: Record<SideJob, boolean> = {
   "skill-burger": true,
   // The composer's next-line suggestion, shown while the person types.
   "suggested-reply": true,
+  // A generated title nobody waits on; the thread keeps its first words meanwhile.
+  "thread-title": false,
+  // A person's /btw question, asked beside a chat and answered while they wait.
+  "side-question": true,
 };
 
 export function sideJobWorkload(job: SideJob, botId: string): TurnWorkload {

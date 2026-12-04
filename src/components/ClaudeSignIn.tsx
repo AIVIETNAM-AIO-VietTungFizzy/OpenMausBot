@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
+import { useStoreActions } from "@/state/store-select";
 import { ExternalLink, Loader2, LogIn } from "lucide-react";
-import { api, ApiError, useStore } from "@/state/store";
+import { api, ApiError } from "@/state/store";
 import { t } from "@/lib/i18n";
 import { openExternalLink } from "@/lib/app-links";
 import { engineSignedIn } from "@/lib/product-events";
@@ -36,20 +37,22 @@ export function looksLikeEmailedCode(value: string): boolean {
 }
 
 /** `autoStart` begins at once and opens Anthropic's page; `onDone` hears the outcome so an account list can close it. */
-export function ClaudeSignIn({ instanceId, autoStart = false, onDone, onStart }: {
+export function ClaudeSignIn({ instanceId, own = false, autoStart = false, onDone, onStart }: {
   instanceId: string;
+  /** The person's own sign-in on a Team Cloud, never the team's. */
+  own?: boolean;
   autoStart?: boolean;
   onDone?: (signedIn: boolean) => void;
   /** A sign-in is starting. */
   onStart?: () => void;
 }) {
-  const { refreshInstances, refreshModels } = useStore();
+  const { refreshInstances, refreshModels } = useStoreActions();
   const [auth, setAuth] = useState<DeviceSignInStatus | null>(null);
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState<"start" | "finish" | "cancel" | null>(autoStart ? "start" : null);
   const [error, setError] = useState<string | null>(null);
   const started = useRef(false);
-  const base = `/api/instances/${encodeURIComponent(instanceId)}/auth`;
+  const base = `/api/instances/${encodeURIComponent(instanceId)}/${own ? "own-auth" : "auth"}`;
   const link = claudeSignInLink(auth?.authorizationUrl);
 
   const succeeded = async () => {
