@@ -1,6 +1,6 @@
 // Security: model text never turns an arbitrary local path into a browser request; transcript paths resolve through
 // attachmentImageUrl.
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import {
   Check,
   Download,
@@ -25,6 +25,8 @@ import { FilePreviewButton } from "./FilePreviewButton";
 import { chipNameAction, SaveIconButton, useHtmlPreview } from "./HtmlFilePreview";
 import { ImageLoading } from "./ImageLoading"; import { OutsideWorkspaceFile } from "./OutsideWorkspacePreview"; import { openLinkedFolder } from "./RevealOriginalMenu"; import { isPlaceId } from "@/lib/place-chat"; import { serverFetch } from "@/lib/relay-server";
 import { lazyScreen } from "./lazy-screens";
+import { useMediaBesideChat } from "./media-pane/open-media";
+import { resolvePreviewQueue, useTranscriptImageQueue } from "./image-preview-queue-context";
 
 export { OutsideWorkspaceFile };
 
@@ -177,6 +179,20 @@ export function isExternalImageSource(src: string): boolean {
   // Chromium canonicalizes special-scheme variants (`https:host/x`, `https:/host/x`, backslashes) into network
   // requests.
   return networkSpelling.startsWith("//") || /^https?:/i.test(networkSpelling);
+}
+
+/** The host a blocked image would come from, with no path or query: those can carry a token, and the host is what the
+ * person needs to decide whether to load it. */
+export function externalImageHost(src: string): string | null {
+  if (!isExternalImageSource(src)) return null;
+  try {
+    // A network-path reference inherits the scheme, and only its host is wanted here; giving it one keeps this working
+    // where there is no document to resolve against.
+    const value = src.trim();
+    return new URL(value.startsWith("//") ? `http:${value}` : value).host || null;
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -432,12 +448,20 @@ export function AttachmentThumbnail({
   className,
   eager = false,
   explainRefusal = false,
+  whole = false,
+  fullButton = false,
 }: {
   image: PreviewImage;
-  onPreview: () => void;
+  /** A click or Enter on the picture (`full` false), or the full-view button (`full` true); gets what was clicked, so a
+   * pane can give focus back to it. */
+  onPreview: (opener: HTMLElement, full: boolean) => void;
   className?: string;
   eager?: boolean;
   explainRefusal?: boolean;
+  /** The box takes the picture's own shape, so none of it is cropped. */
+  whole?: boolean;
+  /** The corner button opens the picture filling the window. */
+  fullButton?: boolean;
 }) {
   // Callers key this by src: resetting in an effect races a cached image's onLoad, which can fire before the effect
   // runs.
@@ -445,10 +469,12 @@ export function AttachmentThumbnail({
   const [attempt, setAttempt] = useState(0);
   const [outsideWorkspace, setOutsideWorkspace] = useState(false);
   const [ratio, setRatio] = useState<number | null>(null);
+  const [size, setSize] = useState<{ width: number; height: number } | null>(null);
+  const sized: CSSProperties | undefined = ratio ? { aspectRatio: String(ratio), ...(size ? { "--image-w": `${size.width}px`, "--image-h": `${size.height}px` } : {}) } : undefined;
 
   return (
     <span
-      style={ratio ? { aspectRatio: String(ratio) } : undefined}
+      style={sized}
       className={cn("group/image relative block aspect-[4/3] min-w-0 overflow-hidden rounded-xl border border-hairline/40 bg-inset", className)}
     >
       {state === "loading" && <ImageLoading name={image.name} className="absolute inset-0 bg-raised/65" />}
@@ -490,12 +516,12 @@ export function AttachmentThumbnail({
           onClick={(event) => {
             event.preventDefault();
             event.stopPropagation();
-            if (state === "ready") onPreview();
+            if (state === "ready") onPreview(event.currentTarget, false);
           }}
           onKeyDown={(event) => {
             if (state === "ready" && (event.key === "Enter" || event.key === " ")) {
               event.preventDefault();
-              onPreview();
+              onPreview(event.currentTarget, false);
             }
           }}
           className="absolute inset-0 block size-full cursor-pointer text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/60 aria-disabled:cursor-default"
@@ -510,7 +536,10 @@ export function AttachmentThumbnail({
             fetchPriority={eager ? "high" : undefined}
             onLoad={(event) => {
               const { naturalWidth, naturalHeight } = event.currentTarget;
-              if (naturalWidth > 0 && naturalHeight > 0) setRatio(Math.min(Math.max(naturalWidth / naturalHeight, 0.6), 2.4));
+              if (naturalWidth > 0 && naturalHeight > 0) {
+                setRatio(whole ? naturalWidth / naturalHeight : Math.min(Math.max(naturalWidth / naturalHeight, 0.6), 2.4));
+                setSize({ width: naturalWidth, height: naturalHeight });
+              }
               setState("ready");
             }}
             onError={() => {
@@ -522,10 +551,21 @@ export function AttachmentThumbnail({
               state === "ready" ? "opacity-100" : "opacity-0",
             )}
           />
-          <span className="absolute right-2 top-2 flex size-7 items-center justify-center rounded-full bg-black/55 text-white opacity-0 backdrop-blur-sm transition-opacity group-hover/image:opacity-100 group-focus-within/image:opacity-100">
+          {!fullButton && <span className="absolute end-2 top-2 flex size-7 items-center justify-center rounded-full bg-black/55 text-white opacity-0 backdrop-blur-sm transition-opacity group-hover/image:opacity-100 group-focus-within/image:opacity-100">
             <Maximize2 size={13} />
-          </span>
+          </span>}
         </span>
+      )}
+      {fullButton && state === "ready" && (
+        <button
+          type="button"
+          onClick={(event) => { event.preventDefault(); event.stopPropagation(); onPreview(event.currentTarget, true); }}
+          aria-label={t("media.fullViewAria", { name: image.name })}
+          title={t("media.fullView")}
+          className="absolute end-2 top-2 flex size-7 items-center justify-center rounded-full bg-black/55 text-white opacity-0 backdrop-blur-sm transition-opacity hover:bg-black/75 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 group-hover/image:opacity-100 group-focus-within/image:opacity-100 motion-reduce:transition-none"
+        >
+          <Maximize2 size={13} />
+        </button>
       )}
     </span>
   );
@@ -547,21 +587,38 @@ export function AttachedImageGallery({
     const image = previewImage(path, name);
     return image ? [image] : [];
   }), [paths]);
-  const [selectedIndex, setSelectedIndex] = useState<number | null>(null);
+  const [dialogQueue, setDialogQueue] = useState<{ images: PreviewImage[]; initialIndex: number } | null>(null);
+  const besideChat = useMediaBesideChat();
+  const transcriptQueue = useTranscriptImageQueue();
   if (images.length === 0) return null;
+  const queueFor = (index: number) => {
+    const target = images[index];
+    return resolvePreviewQueue(transcriptQueue, {
+      kind: "attach",
+      matchKey: target.src,
+      image: target,
+      fallbackImages: images,
+    });
+  };
+  const open = (index: number, opener: HTMLElement, full: boolean) => {
+    const queue = queueFor(index);
+    if (!besideChat({ kind: "image", image: queue.images[queue.initialIndex] ?? images[index], images: queue.images, initialIndex: queue.initialIndex }, opener, full)) {
+      setDialogQueue(queue);
+    }
+  };
   return (
     <>
       <div className={cn("mb-2 grid max-w-full gap-2", imageGalleryLayout(images.length), className)}>
         {images.map((image, index) => (
-          <AttachmentThumbnail key={`${image.src}:${index}`} image={image} onPreview={() => setSelectedIndex(index)} eager={eager} />
+          <AttachmentThumbnail key={`${image.src}:${index}`} image={image} onPreview={(opener, full) => open(index, opener, full)} fullButton eager={eager} />
         ))}
       </div>
-      {selectedIndex !== null && images[selectedIndex] && (
+      {dialogQueue && dialogQueue.images.length > 0 && (
         <LazyAttachmentPreviewDialog
-          image={images[selectedIndex]}
-          images={images}
-          initialIndex={selectedIndex}
-          onClose={() => setSelectedIndex(null)}
+          image={dialogQueue.images[dialogQueue.initialIndex] ?? dialogQueue.images[0]!}
+          images={dialogQueue.images}
+          initialIndex={dialogQueue.initialIndex}
+          onClose={() => setDialogQueue(null)}
         />
       )}
     </>
@@ -573,6 +630,7 @@ export function MarkdownImagePreview({
   name,
   openUrl,
   message,
+  queueMessageId,
   filePath,
   sourceOffset,
 }: {
@@ -580,13 +638,17 @@ export function MarkdownImagePreview({
   name: string;
   openUrl?: string;
   message?: MessageAttachmentContext;
+  queueMessageId?: string;
   filePath?: string;
   sourceOffset?: number;
 }) {
-  const [open, setOpen] = useState(false);
+  const [dialogQueue, setDialogQueue] = useState<{ images: PreviewImage[]; initialIndex: number } | null>(null);
+  const besideChat = useMediaBesideChat();
+  const transcriptQueue = useTranscriptImageQueue();
   const containerRef = useRef<HTMLSpanElement>(null);
   const threadId = message?.threadId;
   const messageId = message?.messageId;
+  const effectiveMessageId = messageId ?? queueMessageId;
   const localSourceOffset = typeof sourceOffset === "number" && Number.isSafeInteger(sourceOffset) && sourceOffset >= 0
     ? sourceOffset
     : null;
@@ -596,7 +658,12 @@ export function MarkdownImagePreview({
   const localImageKey = localMessageImage ? `${threadId}\u0000${messageId}\u0000${localSourceOffset}` : null;
   const [visibleLocalImageKey, setVisibleLocalImageKey] = useState<string | null>(null);
   const external = !filePath && isExternalImageSource(src);
+  const [prevThreadId, setPrevThreadId] = useState(threadId);
   const [approvedExternalSource, setApprovedExternalSource] = useState<string | null>(null);
+  if (prevThreadId !== threadId) {
+    setPrevThreadId(threadId);
+    if (approvedExternalSource !== null) setApprovedExternalSource(null);
+  }
 
   useEffect(() => {
     if (!localImageKey) return;
@@ -615,8 +682,9 @@ export function MarkdownImagePreview({
     return () => observer.disconnect();
   }, [localImageKey]);
 
-  const shouldLoadLocalImage = localMessageImage && (visibleLocalImageKey === localImageKey || open);
-  const externalAllowed = !external || approvedExternalSource === src;
+  const shouldLoadLocalImage = localMessageImage && (visibleLocalImageKey === localImageKey || Boolean(dialogQueue));
+  const externalAllowed = !external || approvedExternalSource === src || Boolean(transcriptQueue?.isExternalApproved(src, effectiveMessageId));
+  const externalHost = external && !externalAllowed ? externalImageHost(src) : null;
   const visibleSource = externalAllowed
     ? localMessageImage
       ? shouldLoadLocalImage && filePath && threadId && messageId && localSourceOffset !== null
@@ -633,6 +701,14 @@ export function MarkdownImagePreview({
       ? canonicalDownloadFilename({ fallback: name, source: filePath })
       : undefined,
   };
+  const queue = () =>
+    resolvePreviewQueue(transcriptQueue, {
+      messageId: effectiveMessageId,
+      kind: "md",
+      matchKey: localSourceOffset !== null ? String(localSourceOffset) : "",
+      sourceUrl: src,
+      image,
+    });
   return (
     <>
       <span ref={containerRef} className="my-2 block w-[min(36rem,70vw)] max-w-full">
@@ -640,14 +716,15 @@ export function MarkdownImagePreview({
           <span className="flex aspect-[4/3] max-h-96 flex-col items-center justify-center gap-2 rounded-xl border border-hairline/40 bg-inset px-4 text-center text-[12px] text-ink-secondary">
             <ImageOff size={20} />
             <span>{t("attach.externalHidden")}</span>
-            <button type="button" className="rounded-md border border-hairline/50 bg-panel px-2.5 py-1 text-ink hover:bg-raised" onClick={(event) => { event.preventDefault(); event.stopPropagation(); setApprovedExternalSource(src); }}>{t("attach.loadImage")}</button>
+            {externalHost && <span className="max-w-full break-all text-ink-tertiary">{externalHost}</span>}
+            <button type="button" className="rounded-md border border-hairline/50 bg-panel px-2.5 py-1 text-ink hover:bg-raised" onClick={(event) => { event.preventDefault(); event.stopPropagation(); setApprovedExternalSource(src); transcriptQueue?.approveExternal(src, effectiveMessageId); }}>{t("attach.loadImage")}</button>
           </span>
         ) : filePath && (!threadId || !messageId || localSourceOffset === null) ? (
           <span className="flex aspect-[4/3] max-h-96 items-center justify-center gap-2 rounded-xl border border-hairline/40 bg-inset text-[12px] text-ink-secondary" role="alert">
             <ImageOff size={17} /> {t("attach.oldImage")}
           </span>
         ) : visibleSource ? (
-          <AttachmentThumbnail key={image.src} image={image} onPreview={() => setOpen(true)} className="max-h-96" eager explainRefusal={localMessageImage} />
+          <AttachmentThumbnail key={image.src} image={image} onPreview={(opener, full) => { const q = queue(); if (!besideChat({ kind: "image", image: q.images[q.initialIndex] ?? image, images: q.images, initialIndex: q.initialIndex, message }, opener, full)) setDialogQueue(q); }} fullButton className="max-h-96" eager explainRefusal={localMessageImage} />
         ) : (
           <ImageLoading name={name} className="aspect-[4/3] max-h-96 rounded-xl border border-hairline/40 bg-inset" />
         )}
@@ -657,17 +734,25 @@ export function MarkdownImagePreview({
           </a>
         )}
       </span>
-      {open && visibleSource && <LazyAttachmentPreviewDialog image={image} onClose={() => setOpen(false)} />}
+      {dialogQueue && visibleSource && (
+        <LazyAttachmentPreviewDialog
+          image={dialogQueue.images[dialogQueue.initialIndex] ?? image}
+          images={dialogQueue.images}
+          initialIndex={dialogQueue.initialIndex}
+          onClose={() => setDialogQueue(null)}
+        />
+      )}
     </>
   );
 }
 
-export function AttachedFileChip({ file, message, linked = false, compact = false, className, note }: {
+export function AttachedFileChip({ file, message, linked = false, compact = false, className, note, icon }: {
   file: TranscriptFileAttachment & { shownPath?: string };
   message?: MessageAttachmentContext;
   linked?: boolean;
   compact?: boolean;
   className?: string; note?: string; // note: a quiet word after the name, such as the conversation it came from
+  icon?: ReactNode; // in place of the file-type icon, such as a picture's thumbnail
 }) {
   const save = useLocalFileSave(file.path, file.name, message);
   const preview = useHtmlPreview(file.path, file.name, message, file.shownPath);
@@ -693,7 +778,7 @@ export function AttachedFileChip({ file, message, linked = false, compact = fals
           {...chipNameAction(preview, save, file.name, save.retryable)}
           className="flex min-h-10 min-w-0 flex-1 items-center gap-2 px-2.5 py-2 text-left transition-colors hover:bg-raised/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/60 disabled:cursor-wait disabled:hover:bg-transparent"
         >
-          <FileTypeIcon name={file.name} size={14} />
+          {icon ?? <FileTypeIcon name={file.name} size={14} />}
           <span className="min-w-0 flex-1 truncate text-ink">{file.name}</span>{note && <span className="min-w-0 max-w-[45%] shrink truncate text-[11px] text-ink-tertiary">{note}</span>}
           {preview.opens ? <Eye size={13} className="shrink-0" /> : save.state === "saving" ? (
             <LoaderCircle size={13} className="shrink-0 animate-spin" />

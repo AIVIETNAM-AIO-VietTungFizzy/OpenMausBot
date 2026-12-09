@@ -1,4 +1,4 @@
-import { instructionsUpdateRefusal } from "./automation-instructions.ts";
+import { instructionsUpdateRefusal } from "./automation-instructions.ts"; import { requestScript, scriptCardLines, scriptNeedsApproval } from "./routine-request-script.ts";
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { routineRunLimits } from "./routine-run-limits.ts";
@@ -16,7 +16,7 @@ import {
   type RoutineToolScheduleInput,
 } from "./routine-request-schemas.ts";
 import { runsOnce } from "../shared/limit-reset.ts";
-import { limitResetOccurrence, noFutureResumeMessage } from "./routine-schedules.ts";
+import { limitResetOccurrence, noFutureResumeMessage } from "./routine-schedules.ts"; import { heldRoutineOf, routineOf, routineWhereOf } from "./routine-list.ts";
 import {
   intervalHasRestrictions,
   nextOccurrence,
@@ -39,15 +39,7 @@ import type {
   RoutineRequestUndo,
 } from "../shared/routine-request.ts";
 
-const WEEKDAY_NUMBER = {
-  sunday: 0,
-  monday: 1,
-  tuesday: 2,
-  wednesday: 3,
-  thursday: 4,
-  friday: 5,
-  saturday: 6,
-} as const;
+const WEEKDAY_NUMBER = { sunday: 0, monday: 1, tuesday: 2, wednesday: 3, thursday: 4, friday: 5, saturday: 6 } as const;
 
 const RFC3339_WITH_OFFSET =
   /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d{1,9})?(?:Z|[+-](\d{2}):(\d{2}))$/i;
@@ -373,6 +365,7 @@ function normalizeDefinition(input: RoutineToolDefinitionInput, now: number, own
     ...(input.continuity === true ? { continuity: true } : {}), ...(input.sameConversation === true ? { sameConversation: true } : {}),
     ...(input.overlap === "queue" ? { overlap: "queue" as const } : {}),
     ...(input.runOnStartup === true ? { runOnStartup: true } : {}),
+    ...(input.script ? { script: requestScript(input.script) } : {}),
   };
 }
 
@@ -387,6 +380,7 @@ function normalizeChanges(input: RoutineToolChangesInput, now: number, ownEngine
   if (input.continuity !== undefined) changes.continuity = input.continuity === true; if (input.sameConversation !== undefined) changes.sameConversation = input.sameConversation === true;
   if (input.overlap !== undefined) changes.overlap = input.overlap;
   if (input.runOnStartup !== undefined) changes.runOnStartup = input.runOnStartup === true;
+  if (input.script !== undefined) changes.script = input.script === null ? null : requestScript(input.script);
   return changes;
 }
 
@@ -396,7 +390,7 @@ function routineId(value: string): string {
 }
 
 function ownedRoutine(manager: RoutineManager, id: string, botId: string): Routine | null {
-  return manager.listRoutines().find((routine) => routine.id === id && routine.botId === botId) ?? null;
+  return routineWhereOf(manager, (routine) => routine.id === id && routine.botId === botId) ?? null;
 }
 
 function normalizedOperation(
@@ -533,7 +527,7 @@ function nextForOperation(operation: RoutineRequestOperation, manager: RoutineMa
     if (operation.routine.schedule.type === "interval" && operation.routine.schedule.anchorAt === undefined) return null;
     return nextOccurrence(asSchedule(operation.routine.schedule, now), now);
   }
-  const current = manager.listRoutines().find((routine) => routine.id === operation.routineId);
+  const current = routineOf(manager, operation.routineId);
   if (!current) return null;
   if (operation.action === "pause" || operation.action === "delete") return null;
   if (operation.action === "run_now") return now;
@@ -598,7 +592,7 @@ export function consequenceLine(schedule: RoutineRequestSchedule, continuity = f
 
 function effectiveDefinition(operation: RoutineRequestOperation, manager: RoutineManager): RoutineRequestDefinition | null {
   if (operation.action === "create") return operation.routine;
-  const existing = manager.listRoutines().find((routine) => routine.id === operation.routineId);
+  const existing = routineOf(manager, operation.routineId);
   if (!existing) return null;
   const base: RoutineRequestDefinition = {
     name: existing.name,
@@ -612,11 +606,11 @@ function effectiveDefinition(operation: RoutineRequestOperation, manager: Routin
     ...(existing.runOnStartup ? { runOnStartup: true } : {}),
   };
   if (operation.action !== "update") return base;
-  const { schedule, timeoutMinutes, ...changes } = operation.changes;
+  const { schedule, timeoutMinutes, script, ...changes } = operation.changes;
   const merged: RoutineRequestDefinition = {
     ...base,
     ...changes,
-    ...(schedule === undefined ? {} : { schedule: effectiveSchedule(base.schedule, schedule) }),
+    ...(schedule === undefined ? {} : { schedule: effectiveSchedule(base.schedule, schedule) }), ...(script ? { script } : {}),
   };
   if (timeoutMinutes === null) delete merged.timeoutMinutes;
   else if (timeoutMinutes !== undefined) merged.timeoutMinutes = timeoutMinutes;
@@ -654,7 +648,7 @@ function cardCopy(
   const destination = definition.runOn === "cloud" ? "Bot’s current model on its cloud desktop" : "Bot’s current model, where it usually works";
   const current = operation.action === "create"
     ? null
-    : manager.listRoutines().find((routine) => routine.id === operation.routineId) ?? null;
+    : routineOf(manager, operation.routineId) ?? null;
   const remainsPaused = operation.action === "update" && current?.enabled === false;
   const deferredInterval = definition.schedule.type === "interval" && definition.schedule.anchorAt === undefined;
   const deferredRestrictedInterval = deferredInterval &&
@@ -704,6 +698,7 @@ function cardCopy(
       "",
       "Instructions:",
       visibleInstructions,
+      ...(operation.action === "update" && operation.changes.script === null ? ["", ...scriptCardLines(null, language)] : definition.script ? ["", ...scriptCardLines(definition.script, language)] : []),
     ].join("\n"),
     nextRunAt,
     tool: operation.action === "create" ? "schedule_routine" : "manage_routine",
@@ -723,6 +718,7 @@ function inputFromDefinition(definition: RoutineRequestDefinition, botId: string
     ...(definition.continuity ? { continuity: true } : {}), ...(definition.sameConversation ? { sameConversation: true } : {}),
     ...(definition.overlap === "queue" ? { overlap: "queue" as const } : {}),
     ...(definition.runOnStartup ? { runOnStartup: true } : {}),
+    ...(definition.script ? { script: definition.script } : {}),
   };
 }
 
@@ -741,6 +737,7 @@ function updateFromChanges(
   if (changes.continuity !== undefined) patch.continuity = changes.continuity; if (changes.sameConversation !== undefined) patch.sameConversation = changes.sameConversation;
   if (changes.overlap !== undefined) patch.overlap = changes.overlap;
   if (changes.runOnStartup !== undefined) patch.runOnStartup = changes.runOnStartup;
+  if (changes.script !== undefined) patch.script = changes.script;
   return patch;
 }
 
@@ -889,7 +886,7 @@ function revalidateOperation(operation: RoutineRequestOperation, manager: Routin
 
 function routineSnapshot(routine: Routine, enabledOnly = false): RoutineRequestSnapshot | undefined {
   const name = redactSecretsInText(routine.name), instructions = redactSecretsInText(routine.prompt);
-  if (!enabledOnly && (routine.attachments?.length || name !== routine.name || instructions !== routine.prompt)) return undefined;
+  if (!enabledOnly && (routine.attachments?.length || routine.script || name !== routine.name || instructions !== routine.prompt)) return undefined;
   const snapshot: RoutineRequestSnapshot = {
     name: enabledOnly ? name.slice(0, 80) : name,
     instructions: enabledOnly ? instructions.slice(0, 20_000) : instructions,
@@ -956,7 +953,7 @@ export class RoutineRequestService {
   /** Applies the change at once and records it on a card with Undo; it throws rather than leave anything pending. */
   async submit(args: ProposeRoutineRequestArgs) {
     const proposal = await this.prepare(args, true);
-    return { ...proposal, state: "applied" as const };
+    return { ...proposal, state: proposal.result ? "applied" as const : "pending" as const };
   }
 
   private async prepare(args: ProposeRoutineRequestArgs, submitted = false): Promise<RoutineProposalResult & {
@@ -1007,7 +1004,7 @@ export class RoutineRequestService {
     const owner = operation.forBot?.botId ?? botId;
     // A submitted change always applies: OpenMausBot shows no confirmation card of its own. The grant only names why.
     const grant = submitted ? this.autoApply?.(botId, threadId, owner) ?? null : null;
-    const automatic = submitted;
+    const automatic = submitted && (grant === "full-access" || !scriptNeedsApproval(operation, this.routines)); // a script's tools run unattended: the person approves them once
     // Check and append stay adjacent and synchronous, so no other proposal can interleave.
     const persistence = this.canPersist?.(botId, threadId, !automatic);
     if (persistence && !persistence.ok) {
@@ -1073,7 +1070,7 @@ export class RoutineRequestService {
       if (!message || !card || !payload) return;
       const action = payload.operation.action;
       const routineId = payload.operation.action === "create" ? payload.resultId : payload.operation.routineId;
-      const after = routineId ? this.routines.listRoutines().find((routine) => routine.id === routineId) : undefined;
+      const after = routineId ? routineOf(this.routines, routineId) : undefined;
       const undo: RoutineRequestUndo = {
         name: redactSecretsInText(after?.name ?? definition?.name ?? before?.name ?? "routine"),
         ...(action === "create" || action === "update" || action === "resume"
@@ -1183,7 +1180,7 @@ export class RoutineRequestService {
     try {
       const targetBotId = operation.action === "create"
         ? operation.forBot?.botId ?? proposerBotId
-        : this.routines.listRoutines().find(routine => routine.id === operation.routineId)?.botId ?? proposerBotId;
+        : heldRoutineOf(this.routines, operation.routineId)?.botId ?? proposerBotId;
       readiness = await this.cloudReady(targetBotId);
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
