@@ -358,16 +358,30 @@ export class VisibleSet {
     return home === null || home === this.audiences!.person;
   }
 
-  /** Refused only when everything referencing it is hidden; an unreferenced one (a member's own upload) is served, its name is random. */
-  attachment(name: string, threadsReferencing: (name: string) => readonly string[]): boolean {
-    if (this.everything) return true;
+  /** Whether `attachment` answers yes before it asks which conversations name the file: everything is visible, or it is
+   * the picture of a bot the viewer sees. */
+  attachmentShownWithoutThreads(name: string): boolean {
+    return this.everything || this.avatarShown(name) === true;
+  }
+
+  /** True: a visible bot's picture; false: only hidden bots' pictures; null: no bot's. */
+  private avatarShown(name: string): boolean | null {
     const url = `/api/attachments/${name}`;
-    let referenced = false;
+    let referenced: boolean | null = null;
     for (const bot of this.bots.values()) {
       if (bot.avatarUrl !== url) continue;
       if (this.bot(bot.id)) return true;
-      referenced = true;
+      referenced = false;
     }
+    return referenced;
+  }
+
+  /** Refused only when everything referencing it is hidden; an unreferenced one (a member's own upload) is served, its name is random. */
+  attachment(name: string, threadsReferencing: (name: string) => readonly string[]): boolean {
+    if (this.everything) return true;
+    const avatar = this.avatarShown(name);
+    if (avatar) return true;
+    let referenced = avatar === false;
     for (const threadId of threadsReferencing(name)) {
       if (this.thread(threadId)) return true;
       referenced = true;
@@ -613,6 +627,12 @@ export function frameForMember(payload: Record<string, unknown>, ctx: FrameConte
     }
     case "bot.deleted":
       return seen.bots.delete(str(payload.botId)) ? payload : undefined;
+    case "thread.deleted": {
+      const botId = str(payload.botId);
+      if (!visible.bot(botId)) return undefined;
+      const ids = Array.isArray(payload.threadIds) ? payload.threadIds.filter((id): id is string => typeof id === "string" && !visible.hides(id)) : [];
+      return ids.length > 0 ? { ...payload, threadIds: ids } : undefined;
+    }
     case "group": {
       const group = field("group");
       const id = str(group.id);

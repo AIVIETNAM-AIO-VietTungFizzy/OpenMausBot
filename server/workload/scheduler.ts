@@ -1,5 +1,6 @@
 import { newId } from "../contracts.ts";
 import { RuntimeNoticeError } from "../drivers/runtime-notice-error.ts";
+import { ChatProtocolError } from "../drivers/openai-chat-protocol.ts";
 import { MODEL_BUSY_NOTICE } from "./busy-notice.ts";
 import type { WorkloadClass, WorkloadSource } from "./types.ts";
 
@@ -462,6 +463,6 @@ export function errorCategory(error: unknown): string {
   if (error.name === "AbortError" || error.name === "TimeoutError") return error.message.includes("idle timeout") ? "idle-timeout" : "aborted";
   const status = /HTTP (\d{3})/.exec(error.message)?.[1];
   if (status) return `http-${status}`;
-  if (error.name === "ChatProtocolError") return "protocol";
+  if (error instanceof ChatProtocolError) return "protocol";
   return error.name || "error";
 }

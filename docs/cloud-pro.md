@@ -1792,8 +1792,9 @@ wait for the next read, `truncated: true`):
   "room": { "waits": 3, "waitMs": 360000, "stopped": 1, "killed": 1, "stallMinutes": 2,
     "boot": { "waits": 5, "stopped": 1, "killed": 1, "stallMinutes": 4 } },
   "speed": { "windowS": 300, "steal": 1.2, "psi": { "cpu": 3.4, "memory": 0, "io": 0.8 }, "bootMs": 5400, "wakeMs": null,
-    "turnStarts": [12, 3, 1, 0, 0, 0], "loop": { "n": 2, "worstMs": 1800 } },
+    "turnStarts": [12, 3, 1, 0, 0, 0], "loop": { "n": 2, "boot": 1, "worstMs": 1800 } },
   "clock": { "v": 1, "errorMs": 21660000, "measuredAt": 1790021660000 },
+  "dataFormat": { "marker": 2, "reads": 2, "writes": 2 },
   "signIns": { "attempts": 3, "open": 0,
     "engines": [{ "kind": "claudeAgent", "attempts": 3, "completed": 0, "last": { "outcome": "interrupted", "at": 1790000780000 } }],
     "recent": [{ "kind": "claudeAgent", "method": "paste-code", "outcome": "wrong_code", "at": 1790000420000 },
@@ -1827,6 +1828,13 @@ below): `errorMs` how far it is behind the true time (negative: ahead), and
 `measuredAt` when, in true time; both `null` when nothing measured it in the
 last 10 minutes. Older homes don't send it.
 
+**`dataFormat`** is the data folder's format (`data-format.json`, from
+`server/data-format.ts`): `marker`, the format the folder is in (1 when it has
+no marker, `null` when the marker can't be read), beside the formats this
+version `reads` and `writes`. The Admin uses it to keep a Cloud off any image
+that can't read its data. Older homes don't send it, and an Admin that
+doesn't know it drops it.
+
 **`speed`** says how fast the machine is for this home (`server/cloud-speed.ts`),
 read from `/proc` when the report is built, with no timer or sampler of its
 own. `windowS` is how many seconds the CPU figures cover: since the previous
@@ -1848,7 +1856,9 @@ seconds, and longer. A message sent while its thread runs a turn, a bot's, a
 routine's and a steer are not counted. `loop` is the event loop's stalls
 (`server/perf/loop-stalls.ts`, read from the recorder's own minutes, nothing
 measured for it): `n`, delays of a second or more since this process started
-(finished minutes; it never falls), and `worstMs`, the longest delay in the
+(finished minutes; it never falls); `boot`, how many of those `n` came while
+the server was starting, until 30 s after it listened (older homes don't
+send it); and `worstMs`, the longest delay in the
 last 15 minutes and the minute under way, so one read the Admin missed still
 shows; a sleep or pause is not a stall; `null` where no recorder runs. Older
 homes don't send `speed`: the Admin reads that as unknown, never as zero.
@@ -2217,6 +2227,9 @@ is on now (either or both). `200 {"ok":true}`; `400 {"error":"invalid_plan"}`
 without one of them, or with a malformed one. The tier is kept across restarts
 (`server/host/cloud-plan-tier.ts`) and counts at once; a home that was never told
 is not Starter. Bot API uses it. The Admin does not send any of this yet.
+The same message may carry `limits`, alone or with the others: the limit on
+turns at once for this Cloud. Its shape, its answer and what an older home does
+with it are in [cloud-turn-cap.md](cloud-turn-cap.md).
 
 ## What the desktop reads from the Admin
 
@@ -2381,7 +2394,7 @@ a later launch, in the list's order. A new notice is one entry in `NOTICES` and
 its fact in AppNotices. So What's new and a later card never share a
 launch: What's new comes first, and the card waits for a later one.
 
-1. **What's new** (`whats-new/WhatsNewPopup`, campaign id `whats-new-2026-11c`):
+1. **What's new** (`whats-new/WhatsNewPopup`, campaign id `whats-new-2026-12`):
    one centered popup with its slides, **Next** and **Back**, its dots
    and the arrow keys, each slide with a short loop of the app itself (its
    still where motion is reduced) or a picture drawn from the app's own
@@ -2389,33 +2402,36 @@ launch: What's new comes first, and the card waits for a later one.
    workspace record (on a Team Cloud, the person's own), in the page's storage
    and in this desktop's own record (`electron/desktop-prefs.mjs`), so every
    port the app's page is served on agrees. A close also counts as seeing the
-   earlier What's new (`whats-new-2026-11b`, `whats-new-2026-11`), the Teams
+   earlier What's new (`whats-new-2026-11c`, `whats-new-2026-11b`, `whats-new-2026-11`), the Teams
    popup and ModelGo's first sponsor card (never its card of
    `modelgo-offer-2026-12`), so nobody sees those again; a new campaign
    id shows it once more to everyone who closed them. It is the launch's notice,
-   centred, on every page but a branded build's, never during setup (the
+   centred, on every page but a branded build's and another place's page in
+   the desktop's window (a close there would count for the whole desktop,
+   whose own page has slides that page lacks); a page with no slide for it
+   shows nothing and keeps nothing. Never during setup (the
    welcome, the tour), before a new install's first reply, a call, a move,
    another dialog, busy work or an update being offered, and never in the
    launch MausBot's first-launch card took. In the launch a new install's
    welcome finished, it comes once the first chat has had its first reply.
    `lib/whats-new.ts` decides the slides (`whatsNewCarousel`), in this order:
-   - **Your apps have a home**, for everyone: where the apps the bots build
-     are (Published apps, under the section that page lists them in), and
-     **Open apps**, which opens Published apps. The words about opening an
-     app in its own window and installing it are only on this computer's
-     page of the desktop app, which can do both.
-   - **Publish your bots**, for everyone: Publish in the bot's ⋯ menu, then
-     Publish to community. It only tells; it has no button.
+   - **Your own server, no terminal needed**, on this computer's page of the
+     desktop app, the only page that can set one up over SSH: what it is and
+     where it lives (Settings → Devices → Add a device → Your own server, in
+     the app's own labels), with a loop of the setup in either look, and
+     **Add your own server**, which opens Settings → Devices at that step.
+   - **ModelGo**, the sponsor's slide, for whom its corner card
+     (`modelgo-offer-2026-12`) is, by the card's own rules: **Get a ModelGo
+     key**, and **Add key** where this person may save one. Once the slide has
+     been on screen, closing What's new counts the card seen; closed before
+     it, the card still comes on a later launch.
    - **Meet the new MausBot Cloud**: on this computer's page of a desktop that
      sells the Cloud and no organization runs, for someone with no Cloud plan
-     (signed out, or signed in with none). Whoever has a Cloud (a plan of
-     their own or a team's, or this page is a Cloud's) gets **What's new in
-     MausBot Cloud** instead, which only tells.
+     (signed out, or signed in with none).
    - **Team**: for anyone who can start a team (on the website, or in the
      app's Add a Cloud for a plan of one's own on this desktop) and a Team
      Cloud's Owner and Admins (**Invite your team**, the team's People page).
-     Someone already in a team, or a Team Cloud's member, gets **What's new
-     for your team** instead, which only tells and sells nothing.
+     Someone already in a team, or a Team Cloud's member, gets no Team slide.
    - **Your bots are in one list now**, last: the notice of This computer and
      My Cloud together, with its switches, where its corner notice would show
      and main calls it due and it was never drawn. Main hears that it was
@@ -2600,6 +2616,86 @@ only.
   nothing for two weeks. A new offer comes at most once a week. Both channels act only on the session's own Cloud, only from
   a click.
 
+### Upgrade prompts: the card in a chat, and the popup that comes back
+
+Two prompts say the same thing as the room card and the one-time MausBot Cloud popup, at the moment it matters and
+more than once. Both are display only: every button opens a flow that already exists (the Add a Cloud dialog, or the
+upgrade's preview and the person's confirmation). Their numbers are the Admin's: the next plan and its price from the
+session's `usage.upgrades`, and what each plan includes from the public catalog (`GET /api/public/config`, which main
+hands a page as `ogb.cloudPlan.plans()`: tier, price and allowances only; `electron/cloud-plan-ipc.mjs` `planSizes`),
+falling back to the memory and disk a room offer names. An allowance with no number, or one the next plan doesn't raise,
+is never worded.
+
+**The card in a chat** (`src/components/UpgradeCard.tsx`, `src/lib/upgrade-card.ts`; rules in `UPGRADE_CARD_RULES`) sits
+over the message box, never as a dialog, when the chat's latest turn met a limit:
+
+| Kind | What the app reads | Funnel source |
+| --- | --- | --- |
+| `wait` | the person's own message still waiting for memory after 60 s: the wait's row, which the server marks with `tool.nameCode` `server.memory.wait` (`shared/room-wait.ts`; a plan's turns at once, `server.planTurns.wait`, has its own line and the bot limit popup), last in the chat, the thread busy and `waitingForRoom` | `upgrade_card_wait` |
+| `memory` | a failed row coded `chat.notice.memoryReclaimed*` | `upgrade_card_memory` |
+| `cpu` | a failed row coded `chat.notice.cloudBusyStart` or `chat.notice.cloudOutOfCpu` | `upgrade_card_cpu` |
+| `hours` | a failed row whose place is `cc-no-hours`, never during a free trial (its hours come with the first payment, on any plan) | `upgrade_card_hours` |
+| `disk` | the usage meter's `storage` at 90% or more of the most the plan grows it to | `upgrade_card_disk` |
+
+It says what happened in one line, what the next plan has for it and its price in a second (the room card's own price
+words), **Upgrade to <plan>** and a small ✕. Only on the person's own Cloud's page in the desktop app, with its plan read
+from main (which answers only for the account that pays): never on a team's Cloud, a server, this computer's own chats, a
+browser or a phone; never in a free trial that is running (the snapshot's trial not ended, or the usage's trial end
+still ahead; an old end date on a paying account's record is no trial); never on a desktop an organization runs (main
+hands it no catalog: `plans()` answers null once the organization's saved connection has been restored, and also when
+that connection can't be read or needs signing in again) or from an
+app older than the catalog (whose main lets none of these upgrades through); never on the top plan or where the app
+can't move plans (no upgrade button without a plan to name); never over a live call, the welcome or the tour; never
+while the sidebar's room card says the same thing. Nothing shows until the catalog has been read.
+
+At most once in 24 hours per kind on that Cloud, and ✕ hides that kind for seven days, both in elapsed time. The disk
+card's cause is a standing state, so it shows once per billing period, ✕ hides it for that period, it never shows while
+the sidebar has storage on screen (its usage card with the storage meter, or its room card about the disk; folded into
+the icon rail or at a phone's width it shows nothing) or after the person hid the usage card for the period, and two
+chats on screen show it once. A mark dated after now (a clock that was ahead) is read as made now and saved so. The marks are
+kept in the Cloud's workspace record (`onboarding.hintsSeen`: `upc-<kind>-s<epoch ms>` and `upc-<kind>-x<epoch ms>`, one
+of each per kind, replaced, any older than 35 days dropped with the next save, so ten entries at most), so they follow
+the person to every device that opens that Cloud, and beside it in the page's own storage, so a save the server refuses
+still rests the card there. Cloud browser minutes never reach a page (the Cloud opens its own browser instead and tells
+only the Admin), so they have no card.
+
+**The popup** is the notice queue's `cloud-offer-2026-12` entry (`src/lib/cloud-popup.ts`; rules in
+`CLOUD_POPUP_RULES`). Where the server's switch allows it, its rest replaces "once per desktop":
+
+- **No plan**, on this computer's page: the same popup, with **Don't show again**. First no sooner than the third day
+  of use (from the welcome's end or the oldest conversation), then at most once in 14 full days (elapsed time). Someone
+  who saw the one-time popup of an earlier release waits the full 14 days from the first launch of this one. **Get MausBot Cloud**
+  opens the Add a Cloud dialog with source `cloud_popup`.
+- **A paid plan below the top one**, on the person's own Cloud's page: what the next plan raises (memory and CPUs,
+  cloud desktops at once, cloud desktop hours, storage), its price, **Upgrade to <plan>** (the usual preview and
+  confirmation, source `upgrade_popup`), **Not now** and **Don't show again**. First after a limit was met (a chat's
+  card shown at least a day ago, never one only hidden; the session's `room`; or cloud desktop hours or storage at 80%
+  where the next plan raises them) or seven days after the Cloud's first turn, then at most once in 14 full days. Never
+  on the day of a chat's card (one shown or hidden within 24 hours, or on screen now). Never in a free trial, on a
+  team's Cloud, a branded build, a desktop an organization runs, an app older than the catalog, or the top plan.
+
+It keeps every rule the one-time popup has (never over setup, a first chat, a working or waiting bot, another dialog,
+Settings, a call, a move; only after the window has been quiet for four seconds, a key or a click starting the count
+again; one notice a launch). When it showed and **Don't show again** are kept in the page's workspace record
+(`cloud-popup-s<epoch ms>`, `cloud-popup-off`) and beside it in the page's own storage, so a save the server refuses never
+brings it back at every launch. For someone with no plan that record is this computer's: there is no account to follow.
+
+**Switches.** `announcements/prompts.json` on main (`server/announcements/prompts.ts`, read like the announcement
+cards) names the prompts that are off: `{"off": ["upgrade-cards", "cloud-popup"]}`. The
+server tells its pages through `GET /api/announcements` (`prompts: {upgradeCards, cloudPopup}`); a page shows nothing
+until it has that answer. A page asks at launch and hourly, and an ask that finds the server's copy past its hour
+waits up to three seconds for a new one, so a prompt switched off on main stops at each page's next ask: at once on a
+page just opened, within the hour on one left open. It fails open: a server that can't fetch the file keeps the copy it
+has, and the copy a release ships with has both prompts on. `scripts/check-announcements.mjs` refuses a name no install
+knows and an `updatedAt` in the future. The desktop app's own server has no environment to set: there the file and the
+setting below are the switches. `OMB_UPGRADE_PROMPTS=off` in a server's environment turns both off there, as does
+`OMB_DISABLE_ANNOUNCEMENTS=1`, and Settings → Features → Promotional messages turns them off for a place. With
+`cloud-popup` off the one-time popup stays as it was.
+
+**A declined card.** An upgrade the payment provider declines says "Your payment didn't go through, so your plan hasn't
+changed", and now carries **Open the Plan page** under those words wherever an upgrade is offered (the usage meter, the
+room card, these prompts), which opens the Cloud page's billing as Manage does.
+
 ## Add a Cloud
 
 The one way to buy MausBot Cloud in the app, the same for every way in:
@@ -2703,7 +2799,7 @@ screen's note.
   nothing was charged; `404`/`405`/`501` is an Admin before the route.
   `source` is one of `app_card`, `app_howto`, `app_menu`, `app_settings`,
   `app_routines`, `app_pages`, `app_whats_new_pro`, `app_whats_new_team`,
-  `app_onboarding`, `update_popup` (main refuses any other, and any plan the
+  `app_onboarding`, `update_popup`, `cloud_popup` (main refuses any other, and any plan the
   offer doesn't sell).
 - **Interest** `POST /api/cloud/desktop/interest` `{kind: "another_cloud"}` → `{ok: true}`.
 - Every signed-in request carries this app's version in `x-openmausbot-version`.

@@ -22,6 +22,7 @@ const ENGINES: Readonly<Record<string, EngineRow>> = {
   mistralVibeAgent: { resume: true },
   antigravityAgent: { resume: true },
   grokBuild: { resume: true },
+  grokAgent: { resume: true },
   geminiAgent: { resume: true },
   kimiAgent: { resume: true },
   droidAgent: { resume: true },
@@ -33,6 +34,8 @@ const ENGINES: Readonly<Record<string, EngineRow>> = {
   clineAgent: { resume: true },
   copilotAgent: { resume: true },
   commandCodeAgent: { resume: true },
+  minimaxCodeAgent: { resume: true },
+  qoderAgent: { resume: true },
   kiroAgent: { resume: true },
   devinAgent: { resume: true },
   customAcp: { resume: true },
@@ -60,6 +63,6 @@ export function engineCapabilities(driverKind: string | undefined): EngineCapabi
     nativeReviewer: hasNativeAutoReview(driverKind),
     full: supportsApprovalMode(driverKind, "full"),
     edits: supportsApprovalMode(driverKind, "edits"),
-    subagents: false,
+    subagents: driverKind === "claudeAgent",
   };
 }
