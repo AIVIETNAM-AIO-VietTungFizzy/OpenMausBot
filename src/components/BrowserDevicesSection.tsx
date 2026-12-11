@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { SettingRow, SettingsEmptyRow, SettingsGroup, SettingsRows } from "./SettingsPrimitives";
 import { SettingsDialog } from "./settings/SettingsDialog";
-import { api, ApiError, useStore } from "@/state/store";
+import { api, ApiError } from "@/state/store";
+import { sameFields, useStoreSelector } from "@/state/store-select";
 import { t } from "@/lib/i18n";
 import { PAIR_HASH } from "../../shared/browser-device/protocol";
 
@@ -12,10 +13,10 @@ type Pairing = { code: string; expiresAt: number };
  * Security: a pairing code is asked for, and kept, only while its dialog is open; the server lists and removes
  * devices only for a signed-in session with full access. */
 export function BrowserDevicesSection() {
-  const { state } = useStore();
-  const extension = state.config?.browserEngine?.extension;
-  const enabled = extension?.enabled === true;
-  const online = extension?.devicesOnline ?? 0;
+  const { enabled, online } = useStoreSelector((s) => ({
+    enabled: s.config?.browserEngine?.extension?.enabled === true,
+    online: s.config?.browserEngine?.extension?.devicesOnline ?? 0,
+  }), sameFields);
   const [devices, setDevices] = useState<Device[] | null>(null);
   const [pairing, setPairing] = useState<Pairing | null>(null);
   const [busy, setBusy] = useState(false);
