@@ -24,11 +24,23 @@ const CLOUD_TAG = /:(?:[^:/]*-)?cloud$/i;
 /** The name a person picked, for one of ours coming back in a server's lists. */
 export const pickedName = (model: string) => model.replace(SUFFIX, "");
 
+/** An operator-set floor for served windows (e.g. OLLAMA_CONTEXT_LENGTH=32768 on a host that
+ * serves a large model at a fixed window): the policy never serves below it. Unset or invalid
+ * means no floor. The memory-share sizing above and the trained-architecture cap below still apply. */
+const windowFloor = (): number | undefined => {
+  const raw = process.env.OLLAMA_CONTEXT_LENGTH;
+  if (raw === undefined) return undefined;
+  const parsed = Number(raw);
+  return Number.isSafeInteger(parsed) && parsed >= MIN_WINDOW ? Math.min(parsed, MAX_WINDOW) : undefined;
+};
+
 /** The largest power of two that leaves the weights room, between what an agent needs and what stays fast on a laptop. */
 export function windowFor(modelBytes: number | undefined, trained: number | undefined, memoryBytes = totalmem()): number {
   const room = modelBytes === undefined ? 0 : memoryBytes * MEMORY_SHARE - modelBytes;
   let window = MIN_WINDOW;
   while (window < MAX_WINDOW && room / WINDOW_BYTES_PER_TOKEN >= window * 2) window *= 2;
+  const floor = windowFloor();
+  if (floor !== undefined) window = Math.max(window, floor);
   return trained && trained < window ? trained : window;
 }
 

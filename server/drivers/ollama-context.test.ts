@@ -50,6 +50,37 @@ describe("windowFor", () => {
   ])("%s", (_label, model, memory, trained, expected) => {
     expect(windowFor(model === undefined ? undefined : model * GB, trained, memory * GB)).toBe(expected);
   });
+
+  describe("OLLAMA_CONTEXT_LENGTH floor (C52)", () => {
+    afterEach(() => { vi.unstubAllEnvs(); });
+    it("leaves the computed window alone when unset", () => {
+      vi.stubEnv("OLLAMA_CONTEXT_LENGTH", "");
+      delete process.env.OLLAMA_CONTEXT_LENGTH;
+      expect(windowFor(12 * GB, undefined, 16 * GB)).toBe(16_384);
+    });
+    it("raises a small host-computed window to the floor", () => {
+      vi.stubEnv("OLLAMA_CONTEXT_LENGTH", "32768");
+      expect(windowFor(36 * GB, 1_048_576, 8 * GB)).toBe(32_768);
+    });
+    it("never lowers a larger computed window", () => {
+      vi.stubEnv("OLLAMA_CONTEXT_LENGTH", "32768");
+      expect(windowFor(2.7 * GB, undefined, 24 * GB)).toBe(65_536);
+    });
+    it("ignores invalid values", () => {
+      for (const raw of ["off", "auto", "-1", "0", "1024", "1.5", "NaN"]) {
+        vi.stubEnv("OLLAMA_CONTEXT_LENGTH", raw);
+        expect(windowFor(12 * GB, undefined, 16 * GB)).toBe(16_384);
+      }
+    });
+    it("caps the floor at the maximum window", () => {
+      vi.stubEnv("OLLAMA_CONTEXT_LENGTH", "1048576");
+      expect(windowFor(36 * GB, 1_048_576, 8 * GB)).toBe(65_536);
+    });
+    it("keeps the trained-architecture cap above the floor", () => {
+      vi.stubEnv("OLLAMA_CONTEXT_LENGTH", "32768");
+      expect(windowFor(3 * GB, 8_192, 64 * GB)).toBe(8_192);
+    });
+  });
 });
 
 describe("showFacts", () => {
