@@ -184,6 +184,20 @@ describe("named links into the bot panel", () => {
 });
 
 describe("the panel's tabs", () => {
+  it("moves keyboard focus with the active tab and wraps at the end", async () => {
+    render(null);
+    await settle();
+    const first = host.querySelector<HTMLButtonElement>('[data-panel-tab="details"]')!;
+    const second = host.querySelector<HTMLButtonElement>('[data-panel-tab="library"]')!;
+    first.focus();
+    for (const [key, target] of [["End", second], ["ArrowRight", first], ["ArrowLeft", second], ["Home", first]] as const) {
+      press(document.activeElement, key);
+      expect(document.activeElement).toBe(target);
+      expect(target.tabIndex).toBe(0);
+      expect(target.getAttribute("aria-selected")).toBe("true");
+    }
+  });
+
   it("are Activity and Library, opening on Activity, each drawing its own tab", async () => {
     render(null);
     await settle();
@@ -203,17 +217,21 @@ describe("the panel's tabs", () => {
 });
 
 describe("the panel's top", () => {
-  it("has a round back chevron that closes the panel at its top-left, then a round Bot settings gear, then one round ⋯ menu that finds, shares the bot as a template or copies or downloads the conversation", async () => {
+  it("has a round Bot settings gear, then one round ⋯ menu that finds, shares the bot as a template or copies or downloads the conversation, then a round × at the row's end that closes the panel", async () => {
     render(null);
     await settle();
     const top = [...host.querySelectorAll("button")].slice(0, 3);
-    expect(top.map((button) => button.getAttribute("aria-label") ?? button.getAttribute("title"))).toEqual(["Close settings", "Bot settings", "More"]);
-    expect(top[0]!.hasAttribute("data-panel-close")).toBe(true);
-    expect(top[0]!.querySelector("svg")!.getAttribute("class")).toContain("rtl:-scale-x-100");
-    expect(top[1]).toBe(gear());
-    expect(top[1]!.getAttribute("title")).toBe("Bot settings");
-    expect(top[1]!.className).toContain("rounded-full");
-    expect(top[2]).toBe(moreButton());
+    expect(top.map((button) => button.getAttribute("aria-label") ?? button.getAttribute("title"))).toEqual(["Bot settings", "More", "Close settings"]);
+    expect(top[0]).toBe(gear());
+    expect(top[0]!.getAttribute("title")).toBe("Bot settings");
+    expect(top[0]!.className).toContain("rounded-full");
+    expect(top[1]).toBe(moreButton());
+    expect(top[2]!.hasAttribute("data-panel-close")).toBe(true);
+    expect(top[2]!.getAttribute("title")).toBe("Close settings");
+    expect(top[2]!.className).toContain("rounded-full");
+    expect(top[2]!.className, "pushed to the row's end").toContain("ms-auto");
+    expect(top[2]!.querySelector("svg")!.getAttribute("class")).toContain("lucide-x");
+    expect(host.querySelector(".lucide-chevron-left"), "no back chevron on the first page").toBeNull();
     for (const button of top) expect(button.querySelector("span, svg")).not.toBeNull();
     click(moreButton());
     const keys = menuKeys();
@@ -221,18 +239,20 @@ describe("the panel's top", () => {
     expect(keys).not.toContain("bot-settings");
     expect(keys.slice(-3)).toEqual(["publish", "copy", "download"]);
     press(moreButton(), "Escape");
-    click(top[0]!);
+    click(top[2]!);
     expect(onClose).toHaveBeenCalledOnce();
   });
 
-  it("adds the round Share button that opens who has access between Close and the ⋯ menu on a team", async () => {
+  it("adds the round Share button that opens who has access after the ⋯ menu on a team, with × still last", async () => {
     fixture.config = { team: { name: "Acme" } };
     render(null);
     await settle();
     const top = [...host.querySelectorAll("button")].slice(0, 4);
-    expect(top.map((button) => button.getAttribute("aria-label") ?? button.getAttribute("title"))).toEqual(["Close settings", "Bot settings", "Share", "More"]);
+    expect(top.map((button) => button.getAttribute("aria-label") ?? button.getAttribute("title"))).toEqual(["Bot settings", "More", "Share", "Close settings"]);
+    expect(top[1]).toBe(moreButton());
     expect(top[2]!.hasAttribute("data-share-bot-button")).toBe(true);
-    expect(top[3]).toBe(moreButton());
+    expect(top[3]!.hasAttribute("data-panel-close")).toBe(true);
+    expect(top[3]!.className).toContain("ms-auto");
   });
 
   it("opens Bot settings from the header's gear on any tab, hides the gear on that page, with Back to Activity", async () => {
@@ -379,31 +399,31 @@ describe("the chat header's pill", () => {
     return { header, onToggle, done: () => { flushSync(() => headerRoot.unmount()); header.remove(); } };
   };
 
-  it("names the bot, opens the bot panel, and dots another conversation that needs a look", () => {
-    const { header, onToggle, done } = pill();
+  it("names the bot, opens the bot panel from its face, and dots another conversation that needs a look", () => {
+    const { header, onToggle, done } = pill({ switcher: true });
     try {
-      const button = header.querySelector<HTMLButtonElement>("[data-chathead-pill]")!;
-      expect(button.textContent).toBe("Scout");
-      expect(button.getAttribute("aria-label")).toBe("Open Scout's profile");
-      expect(button.getAttribute("aria-expanded")).toBe("false");
-      expect(button.hasAttribute("aria-controls")).toBe(false);
-      expect(header.querySelector("[data-chathead-chevron]")).not.toBeNull();
-      expect(header.querySelector("[data-chathead-elsewhere]")!.getAttribute("aria-label")).toBe("Other activity (1)");
-      click(button);
+      const face = header.querySelector<HTMLButtonElement>("[data-chathead-avatar]")!;
+      expect(header.querySelector('[data-chathead-pill] span[title="Scout"]')!.textContent).toBe("Scout");
+      expect(face.getAttribute("aria-label")).toBe("Open Scout's profile");
+      expect(face.getAttribute("aria-expanded")).toBe("false");
+      expect(face.hasAttribute("aria-controls")).toBe(false);
+      expect(header.querySelector("[aria-haspopup=menu]")!.getAttribute("aria-label")).toBe("Show Scout's conversations, Other activity (1)");
+      expect(header.querySelector("[data-chathead-elsewhere]")).not.toBeNull();
+      click(face);
       expect(onToggle).toHaveBeenCalledOnce();
     } finally {
       done();
     }
   });
 
-  it("says the panel is open and points at it, then hides the hover chevron", () => {
+  it("says the panel is open and points at it from the face, which stays in reach to close it", () => {
     fixture.settingsOpen = true;
-    const { header, done } = pill();
+    const { header, done } = pill({ switcher: true });
     try {
-      const button = header.querySelector<HTMLButtonElement>("[data-chathead-pill]")!;
-      expect(button.getAttribute("aria-expanded")).toBe("true");
-      expect(button.getAttribute("aria-controls")).toBe("bot-panel");
-      expect(header.querySelector("[data-chathead-chevron]")).toBeNull();
+      const face = header.querySelector<HTMLButtonElement>("[data-chathead-avatar]")!;
+      expect(face.getAttribute("aria-expanded")).toBe("true");
+      expect(face.getAttribute("aria-controls")).toBe("bot-panel");
+      expect(header.querySelector("[inert]")).toBeNull();
     } finally {
       fixture.settingsOpen = false;
       done();
@@ -411,20 +431,31 @@ describe("the chat header's pill", () => {
   });
 
   it("names the conversation on screen when it is not the bot's main one", () => {
-    const { header, done } = pill({ bot: { ...withTasks, mainThreadId: "other" } });
+    const { header, done } = pill({ switcher: true, bot: { ...withTasks, mainThreadId: "other" } });
     try {
-      const button = header.querySelector<HTMLButtonElement>("[data-chathead-pill]")!;
       expect(header.querySelector("[data-chathead-conversation]")!.textContent).toBe("Plan the launch");
-      expect(button.getAttribute("aria-label")).toBe("Open Scout's profile, Plan the launch");
-      expect(header.querySelector("[data-chathead-chevron]")).toBeNull();
+      expect(header.querySelector("[aria-haspopup=menu]")!.getAttribute("aria-label")).toBe("Show Scout's conversations, Plan the launch, Other activity (1)");
     } finally {
       done();
     }
-    const untitled = pill({ bot: { ...withTasks, mainThreadId: "other", tasks: [{ ...withTasks.tasks![0]!, title: "New thread" }, withTasks.tasks![1]!] } });
+    const untitled = pill({ switcher: true, bot: { ...withTasks, mainThreadId: "other", tasks: [{ ...withTasks.tasks![0]!, title: "New thread" }, withTasks.tasks![1]!] } });
     try {
       expect(untitled.header.querySelector("[data-chathead-conversation]")!.textContent).toBe("Untitled chat");
     } finally {
       untitled.done();
+    }
+  });
+
+  it("is one button that opens the bot panel in a forked conversation's panel", () => {
+    const { header, onToggle, done } = pill();
+    try {
+      const button = header.querySelector<HTMLButtonElement>("button[data-chathead-pill]")!;
+      expect(button.getAttribute("aria-label")).toBe("Open Scout's profile, Other activity (1)");
+      expect(header.querySelector("[aria-haspopup=menu]")).toBeNull();
+      click(button);
+      expect(onToggle).toHaveBeenCalledOnce();
+    } finally {
+      done();
     }
   });
 

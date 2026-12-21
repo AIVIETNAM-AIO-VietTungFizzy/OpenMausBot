@@ -54,6 +54,7 @@ function world(config: (typeof CONFIGURATIONS)[number]) {
     ownerPerson: () => { throw new Error("the extension's owner rule supplies its own"); },
     cardAnswerer: () => { throw new Error("the extension's owner rule supplies its own"); },
     activeRoutineRun: () => null,
+    ownersRoutine: () => false,
     ownerStartedRun: () => false,
     routineRunIsOwners: () => false,
     memoryChangedBySomeoneElse: () => false,

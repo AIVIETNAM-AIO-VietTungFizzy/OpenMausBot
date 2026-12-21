@@ -1,5 +1,6 @@
+import { moveTab } from "@/lib/tab-list-keys";
 import { useEffect, useRef, useState, type KeyboardEvent, type RefObject } from "react";
-import { ChevronLeft, Settings } from "lucide-react";
+import { Settings, X } from "lucide-react";
 
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
@@ -127,10 +128,11 @@ export function BotPanel({ bot, derived, linkedSection, onClose }: {
     <div ref={rootRef} className="flex min-h-0 flex-1 flex-col" onKeyDown={onKeyDown}>
       <div {...dragProps} className="flex h-[50px] shrink-0 items-start justify-start gap-2.5 px-[13px] pt-[13px]">
         {page === null ? <>
-          <button type="button" data-panel-close onClick={onClose} aria-label={t("botSettings.simple.close")} title={t("botSettings.simple.close")} className={roundButtonCls}>
-            <ChevronLeft size={16} aria-hidden="true" className="pointer-events-none rtl:-scale-x-100" />
-          </button>
           {moreMenu(roundButtonCls, "home")}
+          {/* The first page closes from its top end, the familiar corner; inner pages go back from their start instead. */}
+          <button type="button" data-panel-close onClick={onClose} aria-label={t("botSettings.simple.close")} title={t("botSettings.simple.close")} className={cn(roundButtonCls, "ms-auto")}>
+            <X size={16} aria-hidden="true" className="pointer-events-none" />
+          </button>
         </> : (
           <PageHeader
             back={backLabel}
@@ -165,6 +167,7 @@ export function BotPanel({ bot, derived, linkedSection, onClose }: {
             </div>
             <div
               role="tablist"
+              onKeyDown={moveTab}
               aria-label={t("botSettings.simple.tabs")}
               className="sticky top-0 z-[1] -mx-4 mt-[15px] flex justify-center bg-app px-4 pb-2.5 pt-1 after:pointer-events-none after:absolute after:inset-x-0 after:top-full after:h-3 after:bg-linear-to-b after:from-app after:to-transparent"
             >
@@ -175,10 +178,12 @@ export function BotPanel({ bot, derived, linkedSection, onClose }: {
                   type="button"
                   role="tab"
                   aria-selected={tab === id}
+                  tabIndex={tab === id ? 0 : -1}
+                  title={t(TAB_LABEL[id])}
                   data-panel-tab={id}
                   onClick={() => openTab(id)}
                   className={cn(
-                    "h-[26px] min-w-0 shrink truncate rounded-full px-3 text-[13px] leading-[18px] transition-colors",
+                    "h-[26px] min-w-0 shrink truncate rounded-full px-3 text-[13px] leading-[18px] transition-colors motion-reduce:transition-none",
                     tab === id ? "bg-ink/[0.1] font-medium text-ink" : "text-ink-secondary hover:text-ink",
                   )}
                 >

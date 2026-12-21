@@ -13,6 +13,11 @@ import { SignedInSites } from "./SignedInSites";
 import { Select } from "./Select";
 import { browserScope } from "@/lib/team-browser";
 
+export function mausbotStatusText(mausbot: { connected: boolean } | undefined): string {
+  if (!mausbot) return t("settings.profiles.mausbotUnavailable");
+  return t(mausbot.connected ? "settings.profiles.mausbotConnected" : "settings.profiles.mausbotNotConnected");
+}
+
 /** Security: the server owns session routing and erasure; this UI never handles cookies or partitions. */
 export function BrowserProfilesManager({ bot, onProfileChanged, disabled = false }: {
   bot?: Bot;
@@ -30,6 +35,7 @@ export function BrowserProfilesManager({ bot, onProfileChanged, disabled = false
   /** The profile means a tab the person allows in their own Chrome through the companion extension. */
   const isExtension = (profile: BrowserProfile | undefined) => profile !== undefined && extension?.profiles.includes(profile.id) === true;
   const browserValue = (profile: BrowserProfile) => isExtension(profile) ? "extension" : profile.browser ?? "";
+  const mausbot = state.config?.browserEngine?.mausbot;
   const bots = state.bots ?? [];
   const currentBot = bot ? bots.find((candidate) => candidate.id === bot.id) ?? bot : undefined;
   const [canManage, setCanManage] = useState<boolean | null>(null);
@@ -135,7 +141,7 @@ export function BrowserProfilesManager({ bot, onProfileChanged, disabled = false
         dispatch({ type: "configStatus", config });
       }
       if (browser !== "extension" && (profile.browser ?? "") !== browser) {
-        await save(profiles.map((candidate) => candidate.id === profile.id ? { ...candidate, browser: browser === "chrome" ? "chrome" : undefined } : candidate));
+        await save(profiles.map((candidate) => candidate.id === profile.id ? { ...candidate, browser: browser === "chrome" || browser === "mausbot" ? browser : undefined } : candidate));
       }
     } catch (cause) {
       await failed(cause);
@@ -184,6 +190,22 @@ export function BrowserProfilesManager({ bot, onProfileChanged, disabled = false
   // Offered while the feature is on; still shown, to be changed away from, for a profile listed before it was turned off.
   const extensionOption = (profile: BrowserProfile) => (extension?.enabled || isExtension(profile))
     ? <option value="extension" disabled={!extension?.enabled}>{t("settings.profiles.extension")}</option> : null;
+  const mausbotNote = <>
+    <p className="text-[11px] leading-4 text-ink-secondary">{t("settings.profiles.mausbotHint")}</p>
+    <p className="text-[11px] leading-4 text-ink-secondary">{mausbotStatusText(mausbot)}</p>
+  </>;
+  const browserOptions = (profile: BrowserProfile) => <>
+    <option value="">{t("settings.profiles.builtIn")}</option>
+    <option value="chrome" disabled={!myChrome && !profile.attachedChrome}>{t("settings.profiles.myChrome")}</option>
+    {(mausbot || profile.browser === "mausbot") && <option value="mausbot">{t("settings.profiles.myChromeMausBot")}</option>}
+    {extensionOption(profile)}
+  </>;
+  const profileNote = (profile: BrowserProfile, users: string[]) => {
+    if (isExtension(profile)) return extensionNote;
+    if (profile.browser === "mausbot") return mausbotNote;
+    if (usesMyChrome(profile)) return chromeNote(profile);
+    return <SignedInSites target={{ profile: profile.id }} sharedBy={users} disabled={locked} />;
+  };
   if (settingsLook && !currentBot) {
     return (
       <SettingsGroup label={t("settings.profiles.title")} block="profiles"
@@ -194,7 +216,6 @@ export function BrowserProfilesManager({ bot, onProfileChanged, disabled = false
           {profiles.map((profile) => {
             const users = usersOf(profile.id);
             const blocked = browserProfileDeletionBlockReason(bots, profile.id);
-            const chrome = usesMyChrome(profile);
             return renaming?.id === profile.id ? (
               <form key={profile.id} className="flex items-center gap-2 px-4 py-3" onSubmit={(event) => { event.preventDefault(); void rename(); }}>
                 <input autoFocus value={renaming.name} onChange={(event) => setRenaming({ id: profile.id, name: event.target.value })} maxLength={40} required disabled={locked} className={SETTINGS_INPUT} aria-label={t("settings.profiles.nameAria")} />
@@ -206,12 +227,10 @@ export function BrowserProfilesManager({ bot, onProfileChanged, disabled = false
                 message={<span className="flex flex-col gap-2 pt-1">
                   <span className="flex items-center gap-2">{t("settings.profiles.browserLabel")}
                     <Select size="sm" value={browserValue(profile)} disabled={locked} onChange={(event) => void setBrowser(profile, event.target.value)} aria-label={t("settings.profiles.browserLabel")}>
-                      <option value="">{t("settings.profiles.builtIn")}</option>
-                      <option value="chrome" disabled={!myChrome && !profile.attachedChrome}>{t("settings.profiles.myChrome")}</option>
-                      {extensionOption(profile)}
+                      {browserOptions(profile)}
                     </Select>
                   </span>
-                  {isExtension(profile) ? extensionNote : chrome ? chromeNote(profile) : <SignedInSites target={{ profile: profile.id }} sharedBy={users} disabled={locked} />}
+                  {profileNote(profile, users)}
                 </span>}>
                 <button type="button" disabled={locked} onClick={() => { setRenaming({ id: profile.id, name: profile.name }); setError(""); }} className="settings-quiet cursor-pointer">{t("settings.profiles.rename")}</button>
                 <button type="button" onClick={() => void remove(profile)} disabled={locked || Boolean(blocked)} title={blocked ?? t("settings.profiles.deleteTitle")} aria-label={`${t("common.delete")} ${profile.name}`} data-danger="" className="settings-quiet cursor-pointer">{t("common.delete")}</button>
@@ -259,7 +278,7 @@ export function BrowserProfilesManager({ bot, onProfileChanged, disabled = false
           <p className="text-[11px] leading-relaxed text-ink-secondary">
             {currentBot.busy ? t("settings.profiles.stopToSwitch") : selected === "guest" ? t("settings.profiles.temporaryHint") : t("settings.profiles.sharedHint")}
           </p>
-          {isExtension(selectedProfile) ? extensionNote : usesMyChrome(selectedProfile) ? <>
+          {isExtension(selectedProfile) ? extensionNote : selectedProfile?.browser === "mausbot" ? mausbotNote : usesMyChrome(selectedProfile) ? <>
             {chromeNote(selectedProfile)}
             {!myChrome && !selectedProfile?.attachedChrome && <p className="text-[11px] leading-relaxed text-ink-secondary">{t("settings.profiles.myChromeShare")}</p>}
           </>
@@ -283,7 +302,6 @@ export function BrowserProfilesManager({ bot, onProfileChanged, disabled = false
             {profiles.map((profile) => {
               const users = usersOf(profile.id);
               const blocked = browserProfileDeletionBlockReason(bots, profile.id);
-              const chrome = usesMyChrome(profile);
               return (
                 <div key={profile.id} className="flex flex-col gap-1 py-2">
                   <div className="flex min-w-0 items-center gap-2">
@@ -306,12 +324,10 @@ export function BrowserProfilesManager({ bot, onProfileChanged, disabled = false
                     <label className="flex items-center gap-2 text-[12px] text-ink-secondary">
                       {t("settings.profiles.browserLabel")}
                       <Select size="sm" value={browserValue(profile)} disabled={locked} onChange={(event) => void setBrowser(profile, event.target.value)}>
-                        <option value="">{t("settings.profiles.builtIn")}</option>
-                        <option value="chrome" disabled={!myChrome && !profile.attachedChrome}>{t("settings.profiles.myChrome")}</option>
-                        {extensionOption(profile)}
+                        {browserOptions(profile)}
                       </Select>
                     </label>
-                    {isExtension(profile) ? extensionNote : chrome ? chromeNote(profile) : <SignedInSites target={{ profile: profile.id }} sharedBy={users} disabled={locked} />}
+                    {profileNote(profile, users)}
                   </div>
                 </div>
               );

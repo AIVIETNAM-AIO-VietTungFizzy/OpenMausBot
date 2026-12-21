@@ -1,255 +1,291 @@
-# My Chrome (Extension)
+# MausBot for Chrome
 
-A companion Chrome extension that lets a bot on **your own, self-hosted** OpenMausBot server act in **one tab you
-allow**, on **a site you approved**, **while that tab is shown in its window and visible**. It is off by default, it exists only
-on a self-hosted server (never on MausBot Cloud, a team's Cloud or a hosted workspace), and it is not on the Chrome
-Web Store.
+MausBot is a Chrome extension that puts your bots in Chrome's side panel. You chat with bots from every place you use
+(this computer, MausBot Cloud, your own servers, team Clouds and hosted workspaces), ask them about the page you're on,
+and let a bot work in your real Chrome tabs. Each bot stays in its own place: MausBot talks to each place directly, with
+the same role you have there.
 
-> **Status: built and tested for development use. Not approved for production.** See
-> [Before production](#before-production). Until those gates are closed, keep `browserEngine.extension.enabled` off on
-> any server that holds real data.
+This page covers installing MausBot, signing in, chatting, page context, letting a bot use your Chrome, what leaves
+Chrome, and what to do when something doesn't work.
 
-The extension's own install notes are in [`extension/README.md`](../extension/README.md).
+## Install MausBot
 
-## What it is for, and what it is not
+1. Install **MausBot** from the Chrome Web Store. It needs Chrome 125 or later.
+2. Chrome asks **Add "MausBot"?** and lists two things it can do. See [The install warnings](#the-install-warnings) for
+   what they mean.
+3. Click the MausBot icon in the toolbar, or press **Alt+Shift+M** (**Option+Shift+M** on a Mac). The side panel
+   opens.
 
-Some sites refuse a browser the server starts. This lets a bot work in the Chrome you are already signed in to,
-without handing the server your cookies or a debugging port. It is your real, signed-in browser, so it is built to do
-little:
+Pin the icon from Chrome's puzzle-piece menu to keep it in view. A dot on the icon means a bot needs you: an approval, a
+question, or something on **What needs you**.
 
-- Ten tools: status, snapshot, read, click, fill, type, press, scroll, navigate (inside the allowed site only), wait.
-- No screenshots, uploads, downloads, scripts, other tabs, other sites, incognito windows, or frames from another site.
-- A bot's clicks and typing look the same to a site as yours. Use it on low-risk sites.
+## Sign in
 
-A browser profile listed for the extension means "a tab I allow in my own Chrome" and nothing else. A bot on such a
-profile **never** gets another browser: with the feature off, the browser not connected, or the turn not allowed, its
-browser tools answer with the reason and stop.
+Pick the way that matches how you use OpenMausBot. You can use more than one: every place you sign in to shows up in the
+same list.
 
-## Set it up
+### Through the desktop app
 
-1. **The server needs an `https` address of its own.** The extension dials `wss://` at the address in the server's
-   settings (the public URL) and at no other. It refuses an address without TLS, on the same computer, or on a private
-   network.
-2. **Build and load the extension** (Chrome 125 or newer): `pnpm build:extension`, then `chrome://extensions` →
-   Developer mode → Load unpacked → `extension/dist`. The id shown must be `lebhlimicfcoajncppdddfdmhlnadecf`.
-3. **Turn the feature on** in the server's `config.json` (stop the server, edit, start it again):
+Use this when the OpenMausBot app is installed on this computer. One confirmation in the app connects every place the
+app knows.
 
-   ```json
-   {
-     "browserEngine": {
-       "extension": { "enabled": true, "allowedExtensionIds": ["lebhlimicfcoajncppdddfdmhlnadecf"], "profiles": [] }
-     }
-   }
-   ```
+1. Open the OpenMausBot app.
+2. In the side panel, click **Connect with the OpenMausBot app**. Chrome asks to let MausBot reach `127.0.0.1`, the
+   app's own server on this computer. Allow it.
+3. The panel shows **Confirm in OpenMausBot** with a code. The app shows **Connect MausBot?** and asks for it.
+4. Type the code the panel shows into the app, then click **Connect**. The app never shows the code itself, so it
+   connects only the copy of MausBot you're looking at. After three wrong codes the request ends; start again from
+   the panel. If the app asks and MausBot isn't showing a code, click **Deny**.
 
-4. **Give a bot the profile.** In Settings → Desktops & browser → Browser profiles, set a profile's browser to
-   **My Chrome (Extension)**, then choose that profile for the bot.
-5. **Pair the browser.** In Settings → Devices → **My Chrome (Extension)** choose **Pair a browser**. With that dialog
-   open, click the extension's button in the same Chrome window. It shows the server's address as Chrome reports it for
-   the tab (never an address the page writes) and the code the dialog shows. Check the address is your own server's;
-   the first time a server is used, also tick that it is your own server. Then press **Pair**. A page made to look like
-   this dialog on another site shows that other site's address. You can instead type the address and the code into
-   the popup. Only ever use a code you made there yourself; it works once and stops working after ten minutes.
-6. **Approve sites.** On a site where a bot may act, click the extension's button and choose **Allow bots on this
-   site**. The extension's options list approved sites and remove them. A tab can be allowed only on a site on that
-   list.
+MausBot connects to This computer and to the places in the app's list: your Clouds, team Clouds and your own servers.
+On each place MausBot can chat, answer approvals and questions, and read your inbox, as a phone paired for chat can. It
+can't change settings, keys, members or bot setup anywhere, and it can't make pairing codes or sign-ins for other devices.
+A Cloud shows **Opens when you choose it** until you open it, so connecting doesn't wake every Cloud. Click **Open**
+(or **Wake and open** for one that's asleep) when you want it. The first time you open a place, Chrome asks to let
+MausBot reach that place's address.
 
-## Use it
+If some places couldn't be connected, the panel lists them under **Not connected**. The rest work normally.
 
-- Open the tab, click the extension, pick the bot and how long (thirty minutes unless you say otherwise, two hours at
-  most), **Allow this tab**. Chrome shows a notice bar on the tab while it is allowed.
-- Ask the bot in a conversation, and keep the allowed tab visible: the tab shown in its window, the window not
-  minimized or covered. Put it beside the window you chat in; you keep typing there, and the bot never takes your
-  keyboard focus. Reading works with the tab in the background; anything that changes the page does not.
-- **Stop** at any time: the popup's Stop, `Alt+Shift+S`, Cancel on Chrome's notice bar, or closing the tab. Stop works
-  with the server unreachable.
+### With your MausBot account
 
-One tab is allowed per bot, and one bot per tab. The first conversation that uses an allowed tab keeps it: another
-conversation of the same bot is told that no tab is allowed for it.
+Use this when the app isn't installed on this computer.
 
-## Who can use a paired browser
+1. In the side panel, open **Add a place**, then click **Sign in with your MausBot account**. Chrome asks to let
+   MausBot reach `cloud.openmausbot.com`. Allow it.
+2. A tab opens on MausBot Cloud. Sign in there (email, two-step verification or your company's single sign-on).
+3. Check that the tab shows the same code as the panel, then click **Approve**.
 
-Only a turn that the server can show was asked by the very sign-in that paired the browser:
+The panel lists your Clouds, team Clouds and hosted workspaces. Open each one when you need it.
 
-- A one-on-one conversation with the bot. Never a group chat, a routine, a webhook, work another bot handed in, or a
-  conversation a bot opened.
-- The request, every line that went into the turn with it, and every line added while the turn runs were **typed**
-  by the sign-in that paired the browser, and stored by the server while it was handling that very message. A button
-  press, an app's message, an edited or tried-again line, a goal, a line from another device of yours, and a line
-  placed by a program do not count.
-- A message that had to wait in the queue because the bot was busy does not count either. Send it again once the bot
-  is free. A message that reaches the running turn at once does count.
-- A turn that is also shown an earlier message the bot had not read yet, sent from another device or by other means
-  while it was busy, cannot use the tab. Your next message can. This holds only while the server keeps a record of
-  what the bot's engine has already read. It keeps one for Claude Code (recent versions), Codex, Muse Code and ACP
-  engines, and loses it when the conversation is compacted or rewound, the bot's folder changes, or the bot moves to
-  another engine. It keeps none for a model reached over an OpenAI-compatible address, such as a local model server:
-  there the whole conversation is shown again every turn. Wherever there is no record, earlier lines are checked as
-  the next point says.
-- Only the turn your message itself started. After you answer a question card, or when a hand-off comes back, send a
-  new message to let the bot use the tab again.
-- Every earlier line in the conversation is yours, and every answered card was answered by you. For these the server
-  checks who the sender is, not which sign-in typed the line: a line you sent from another device counts as yours once
-  the bot has answered it.
-- The sign-in that paired the browser is still signed in with full access. Signing it out removes the paired browser.
+### Your own server
 
-What this means in practice:
+Open **Add a place**, type the server's address under **Your own server**, then choose one of these:
 
-- Pair from the browser you will chat from, and chat from there. Your phone cannot ask for your laptop's Chrome.
-- **After the server restarts, send a new message.** Which sign-in typed which line is kept in memory only, so a
-  conversation's earlier request no longer counts. Tabs must also be allowed again (see below).
-- A conversation that someone else or an automation has written in cannot use the tab. Start a new conversation.
-- A line from another device of yours that sits right before your request, or arrives while the turn runs, stops that
-  turn from using the tab.
+- **Connect** (one click): Chrome opens the server's sign-in page in a small window. If you're signed in to the server
+  in Chrome, it asks **Connect MausBot?**. Click **Connect**.
+- **Use a pairing code**: get a code from **Settings → Devices** on that server, or by running `openmausbot pair` where
+  it runs. Paste it and click **Pair**.
+- **Sign in with email**: for a member of a server that has email sign-in. Type your email address and click **Email
+  me a code**, then type the code from the email and click **Sign in**.
 
-## What the checks do and do not prove
+You get the role you have on that server: owner, admin or member.
 
-**Visible** means: the tab is the selected tab of its window, Chrome reports that window as not minimized, and the
-page reports itself visible (Chrome reports a page hidden when another tab is shown, its window is minimized, or
-another window covers it completely). The window does **not** need the keyboard focus: your typing stays in the
-window you are using, and what the bot sends goes only to its tab. The extension never selects a tab, raises a window
-or pretends a page has the focus. "Visible" does not prove that no other window partly covers the tab, or that you
-are looking.
+### Hosted workspaces and team Clouds
 
-**Nothing the bot does counts as your input.** Clicks, typing and keys reach the page as the page's own events
-and editing commands, made by a few fixed scripts in the extension; none of them gives the page the "user activation"
-that Chrome requires before a page may open a tab or window, go fullscreen or take the focus. So a page cannot turn
-a bot action into a window that takes your keyboard, now or seconds later. While the page still holds the activation
-of your own last click or key there (about 5 seconds), the bot waits before acting.
+Chat and page context work in hosted workspaces and team Clouds. Their bots never use your Chrome, which is the same
+rule the app has: a team's bots never use anyone's own computer. **Let `<bot>` use this tab** doesn't appear for their
+bots, and **My Chrome (MausBot)** isn't offered in their bots' Browser settings.
 
-What this costs, accepted for this version: menus that open only while the mouse hovers do not open; controls that
-ignore script events do not react; links and buttons that open a new tab or window are refused (the bot can
-navigate the tab to an address on the allowed site instead); Tab and shortcuts are not available.
+## Chat
 
-**A click** goes only where a hit test finds the element the bot named (or something inside it) in that element's
-own frame, at the middle of what you see of it. It never lands on an element that holds another site's frame. A
-covering element stops the click. It does not detect an element that is drawn to look like another. Nothing is
-clicked or scrolled if the page was scrolled after the test, if it is scrolled further than about 260,000 pixels, or
-while it is pinched in: zoom back out first.
+The side panel has three views at the top:
 
-**Typing and keys** go to the field that has the focus inside the page, so the extension first follows that focus from
-the page down through frames and shadow trees. It types only when the focus ends on a field of a frame of the allowed
-site, and `fill` only on the field the bot named (a list takes the option with that text). Keys are Enter, Escape,
-Backspace, Delete, Space, the arrows, Home, End, PageUp, PageDown and single characters; Enter submits a form or
-starts a new line as Chrome would. Copy, cut, paste and shortcuts stay with you. The wheel is turned only over the
-allowed site, never over another site's frame.
+- **Bots**: each place with its bots (pinned bots first) and its rooms (`# Planning`). A bot row says **Needs you**
+  when it's waiting for you, **Working** while it works, and shows a dot for unread messages.
+- **What needs you**: approvals, questions and other things waiting for you, from every place. Click **Open** to go to
+  the conversation.
+- **Inbox**: each place's inbox, with **Mark read**, **Mark all read** and **Done**.
 
-**Covered windows:** Chrome reports a page hidden about a second after another window covers it (seen on macOS); an
-action sent in that second still reaches the page.
+Click a bot or a room to open its chat. In a chat you can:
 
-**Reading** covers the main page and frames of the allowed site. A frame from another site prints as
-`[not readable: other site]`. Password fields, one-time codes, card and account numbers are masked, by the field's
-type, its attributes and the name it is announced by. A page that changes while it is read is not returned.
+- Type a message and press Enter, or click **Send**. Shift+Enter starts a new line.
+- Switch threads with the thread picker at the top right (**Main chat**, the bot's other threads, and **New thread**).
+- Click **Stop** while the bot is working.
+- Answer approvals with **Allow** or **Deny**, and answer a bot's questions in the chat. Before MausBot sends your
+  answer, it checks that the request is still open. A request settled somewhere else says **No longer open**.
+- Attach files with **Attach…**, by pasting, or by dropping them on the message box.
+- Click **Open in app** to open the same conversation in the desktop app, or in the place's own web page when the app
+  isn't connected.
 
-**"Dispatched" is not proof.** After anything that changes the page the bot is told to take a snapshot and check.
+To find something, type in the search box on **Bots**: it filters bots and rooms, and searches messages once you've
+typed two letters. To start a new thread with a bot, type `@` and the bot's name, then your message, and press Enter.
 
-**When an answer is lost** (the link dropped, or the browser did not answer in time), the bot is told the action may
-or may not have happened and must not repeat it. Nothing else that changes a page is sent for that bot in that
-browser until the browser has said how far the action got and a snapshot has been taken after that. This holds across
-a reconnect, and also if you stop the tab and allow it again. The server keeps the hold in memory for a little over
-two hours and then drops it, even if you have allowed a tab again in the meantime; a server restart drops it too, and
-every tab must then be allowed again.
+Settings, keys, billing, members and bot setup stay in the app. Use **Open in app** for those.
 
-**Look before acting.** On a tab you have just allowed, nothing that changes the page is sent until the bot has taken
-a snapshot of it. So after a server restart, and on a tab allowed after a hold was dropped for its age, the bot sees
-the page before it types, presses, scrolls or goes anywhere. A snapshot taken while a hold still stood counts as that
-look.
+## Page context
 
-**Which pages can never be allowed:** anything but `http` and `https`; browser pages, extension pages, local files;
-the Chrome Web Store; addresses on this computer or a private network, written as a number or as a name like
-`localhost`, `*.local`, `*.internal`.
+You choose when a bot sees a page. MausBot never reads a tab by itself.
 
-What that filter does **not** do:
+- **This page**: in a bot's chat, click **Add this page**. MausBot reads the tab beside the panel: its title, address,
+  description, any text you selected, and its main text (up to 40,000 characters). The page appears above the message
+  box, and goes with your next message only. If MausBot can't read that tab yet, Chrome asks to let it read that one
+  site.
+- **A selection**: select text on the page, then use **Add this page** or the right-click menu. The selection goes
+  with the page.
+- **A screenshot**: click **Screenshot**. MausBot captures the visible part of the tab. Drag over the part you want and
+  click **Send this part**, or click **Send the whole screenshot**. It's attached as an image.
+- **The right-click menu**: right-click the page, a selection, a link or an image, then choose **Ask MausBot**. Pick
+  one of up to five pinned bots, or **Choose bot…**. The panel opens with the page attached.
+- **Shortcuts**: **Alt+Shift+M** (**Option+Shift+M** on a Mac) opens the panel. **Ask MausBot about this page** opens
+  it with the page attached; it has no key until you set one at `chrome://extensions/shortcuts`.
 
-- It does not stop a public name that resolves to a private address, or a site whose address is later pointed
-  elsewhere. The extension cannot look names up.
-- It does not stop requests the page makes by itself.
-- It does not stop a bot from typing what it knows into the allowed site. That is what allowing the site means.
+MausBot can't read browser pages, extension pages or other pages that aren't websites. The place hands the page to the
+bot as quoted page content, not as your words. A page can still try to mislead a bot, so treat what a bot says about a
+page with the care you'd give the page itself.
 
-The real control is the exact site a tab is allowed on, and the list of approved sites you keep in the extension.
+## Let a bot use your Chrome
 
-## When things end
+A bot can work in your real Chrome, signed in to the sites you're signed in to. It reads the page, clicks, types and
+takes screenshots in the tabs it's allowed to use, and nowhere else.
 
-| What happens | Effect |
-|---|---|
-| You press Stop, close the tab, or cancel Chrome's notice bar | That tab is no longer allowed. The bot is told you stopped it. |
-| The allowed time runs out | The same. |
-| The tab leaves the allowed site | The bot's use is paused. Go back to the site and press Resume in the extension. |
-| Chrome or the extension restarts | Every tab must be allowed again. |
-| The server restarts | Every tab must be allowed again, and you send a new message. |
-| The feature is turned off on the server | Every link closes, every tab is released, and bots are told it is off. |
-| The pairing sign-in signs out, or you press Remove in Settings | The browser is unpaired. Pair it again to use it. |
+### Where it works
 
-## Settings
+Bots can use your Chrome on these places:
 
-Settings → Desktops & browser shows **My Chrome (Extension)** while the feature is on: each paired browser, whether
-it is connected, and which sign-in paired it. Any signed-in person with full access sees every paired browser and can
-remove one. A program on the server cannot make a pairing code or change which profiles are listed: those routes take
-a signed-in session only.
+- This computer
+- your own Clouds
+- your own server or another computer, when you're its only owner, or when the server has
+  `features.sharedComputers` on (see [feature-flags.md](feature-flags.md))
 
-Taking a profile off the extension is refused while a bot still uses it, so that no bot is moved to a browser of the
-server's without anyone choosing that. Give the bot another profile first.
+On your own server, MausBot counts as you, its only owner, when you connected it on that server's own page
+(**Connect** under **Your own server**). Connected through the desktop app, it has a chat device's access there, so
+that server lends it your Chrome only with `features.sharedComputers` on.
 
-## Going back to a release without this feature
+Bots on team Clouds and in hosted workspaces never use your Chrome.
 
-**Mandatory, in this order.** An older release does not know `browserEngine.extension`. It would drop the key and
-treat a listed profile as an ordinary built-in browser profile, so a bot left on one would quietly start working in a
-browser of the server's.
+A bot uses your Chrome only for work that's provably yours: your own messages in a conversation nobody else wrote in,
+work handed on for you, and routines you wrote. In any other conversation, the bot is refused and says so.
 
-1. Turn the flag off (`"enabled": false`). Links close and tabs are released.
-2. Give every bot on an extension profile another browser profile.
-3. Empty `browserEngine.extension.profiles`.
-4. Run the rollback check and keep its output. It reads the stored settings and bots, so it also works with the
-   server stopped:
+### Give a bot access
 
-   ```bash
-   node dist-server/browser/extension/rollback-check.js --data=/path/to/data
-   ```
+There's no new switch. Access comes from two choices you already make:
 
-   It must print `rollback check passed for /path/to/data: no extension profile is in use` and exit with 0. While
-   anything is left it exits with 1 and names each item, for example:
+- **My Chrome (MausBot)** in the bot's Browser settings. In the app, open the bot's **Browser** tab, choose a shared
+  browser profile (or add one), and set that profile's **Browser** to **My Chrome (MausBot)**. You can also change it
+  in **Settings → Browser profiles**. The setting says whether MausBot is connected right now. Bots on that profile
+  open their own tabs in your Chrome, in the background, up to 8 tabs per place.
+- **Let `<bot>` use this tab**. In a bot's chat, click **Let `<bot>` use this tab** to hand it the tab beside the
+  panel. Or right-click a page, choose **Ask MausBot**, then **Let `<bot>` use this tab** for one of your pinned bots.
+  A tab belongs to one bot of one place at a time.
 
-   ```text
-   rollback check FAILED for /path/to/data: do not start an older release on this data yet
-   - browserEngine.extension.enabled is on: turn it off
-   - browser profile mine is still listed in browserEngine.extension.profiles: remove it
-   - bot bot-a is still assigned to extension profile mine: give it another browser profile
-   ```
+### While a bot works
 
-5. Only after a passing check, switch to the older release.
+Chrome shows a bar that says MausBot started debugging the browser. MausBot attaches only to tabs a bot may use, and
+detaches after 30 seconds without bot activity, which clears the bar. Clicking **Cancel** on the bar stops every bot
+in this Chrome until you hand a tab to a bot again.
 
-## Before production
+A pill in the corner of the page says **MausBot is using this tab**. It has two buttons:
 
-These are owner gates outside this work. The feature must stay off in production until each is closed.
+- **Take over**: the tab is yours. Clicking or typing in the page takes over too. The pill says **You have this tab**,
+  and the bot can still look at the page but can't act in it. Click **Hand back** when you're done.
+- **Stop**: the bot stops using this tab. The tab stays open.
 
-| Gate | What must be true |
-|---|---|
-| G-PROD-L | The server does not trust requests from its own machine as the owner: `OMB_LOOPBACK_TRUST` is not `owner`. |
-| G-PROD-B | Bot shells run boxed (bot-box on), apart from the server's own files and memory. |
-| G-PROD-R | The production rollback tool runs the rollback check above and refuses to switch releases when it fails. |
-| G-PROD-B3 | Checked on production: lines from the device that will pair carry the owner as sender, and whether that device signed in by email or by pairing code. |
+The panel's **Tabs bots use** list shows the same tabs with the same buttons. Closing a tab also ends the bot's use of
+it. If a place can't be reached for a minute, its bots lose their tabs, and the panel says so.
 
-Known and accepted limits that stay after those gates: what a page shows can steer a bot (keep to low-risk sites);
-content placed in a conversation by other means can reach a bot's context even though it can never ask for the tab;
-and earlier lines of a conversation are checked by sender, so a sign-in that can pass as you (with email sign-in,
-anyone who can read that mailbox) can leave lines that a later turn of yours is shown.
+### What MausBot refuses, and why
 
-## What a bot is told, and what to do
+MausBot checks every step a bot sends against fixed rules before it runs. A place sends steps such as "click this" or
+"read this page", never raw browser commands. These are always refused:
 
-| The bot says | Do this |
-|---|---|
-| It is turned off on this server | Turn it on in `config.json`, or give the bot another browser profile. |
-| Your Chrome is not connected | Open Chrome with the extension; check the popup shows it paired and connected. |
-| You have not allowed a tab for it in this conversation | Allow the tab from the popup. A tab allowed for another conversation stays with that one. |
-| Only a conversation you write yourself, from the device you paired on, can use your Chrome | Start a new conversation from that device and ask there. After a server restart, send a new message. |
-| The allowed tab cannot be seen | Show that tab in its window and keep the window visible (not minimized or covered). You can keep typing in another window. |
-| The keyboard focus is in a part of the page that belongs to another site | Nothing was typed. The bot should click or fill a field of the allowed site first. |
-| You were just using the tab yourself | Nothing to do: the bot waits a few seconds after your own click or key there, then acts. |
-| That link or button opens a new tab | Open it yourself, or let the bot navigate the tab to the address. |
-| Something else covers that element | Close the dialog or overlay, or let the bot take a new snapshot. |
-| The page is pinched in | Zoom the page back out with two fingers. Chrome's own zoom (larger or smaller text) is fine. |
-| The page was still moving | Nothing to do: the bot takes a snapshot when the page has come to rest and acts again. |
-| The page is scrolled too far | Scroll back up, or open what you need in a shorter page. |
-| It has not looked at this tab since you allowed it | Nothing to do: the bot takes a snapshot first. |
-| The tab left the site you allowed | Go back and press Resume in the extension. |
-| Its last action may or may not have happened | Let it take a snapshot. It will not repeat the action blindly. |
+| Refused | Why |
+| --- | --- |
+| Paying, on a payment form or a checkout's pay step | Payments are yours to make. |
+| Clicking **Allow** on a page that gives an app new access to your account, such as an app's consent page, Google's account chooser for an app, or a device-code page | Only you can grant an app access. |
+| Typing into a password, one-time-code or card field | Sign-ins go through `fill_login` (below), and card details are yours to enter. |
+| Running the bot's own scripts in the page | A script could do anything; the bot reads the page instead. |
+| Browser pages, extension pages, the Chrome Web Store, files on your computer and `data:` addresses | A bot works on websites only. |
+| Downloads | See [Limits](#limits). |
+| Local and private network addresses (your router, `localhost`, `192.168.x.x`), for every place but This computer | A Cloud or server shouldn't reach devices on your network through your Chrome. |
+| Uploading a file from your computer by its path | A bot uploads only a file its place sends, up to 25 MB. |
+| Screenshots of a tab for a minute after a saved password was filled in it | So no screenshot catches a password on the page. |
+
+When a step is refused, the bot gets a plain reason, for example "Payments aren't allowed in the person's Chrome. Ask
+them to pay, then continue." It then asks you in chat. Take over the tab, do that step yourself, and click **Hand
+back**.
+
+Payment and consent pages are recognized by their address and their wording. On Microsoft and Apple pages the wording
+checked is English only, and an unclear page counts as a consent page.
+
+### Signing in to sites
+
+A bot signs in to a site in one of three ways:
+
+1. Your Chrome is often signed in already.
+2. The bot uses `fill_login` with a login saved in OpenMausBot, or in a connected 1Password or Bitwarden. The place
+   sends the username, password and one-time code for this one fill. MausBot checks that the tab is on that login's
+   site, types the values as real input, and forgets them. The bot hears only what was filled, never the password. When
+   a site emails a code, MausBot asks the place for it during the fill, from a connected mailbox.
+3. With no saved login, the bot asks you in chat. Take over the tab, sign in, and click **Hand back**.
+
+`fill_login` reads the page's main frame only, so a sign-in form inside a frame from another site isn't found.
+
+## What leaves Chrome
+
+| What | Where it goes |
+| --- | --- |
+| Your messages, attachments, and the pages, selections and screenshots you add | The place that runs the bot, and from there the AI that place uses |
+| What a bot sees in a tab it may use: page snapshots, page text and screenshots | The same place, and its AI |
+| Your MausBot account sign-in, if you sign in with your account | MausBot Cloud (`cloud.openmausbot.com`) |
+| A saved login for one `fill_login` | It travels the other way, from the place into Chrome, and MausBot doesn't keep it |
+
+These never leave Chrome: your other tabs, your browsing history, your cookies and your password values.
+
+MausBot keeps your sign-in for each place in Chrome's extension storage, which only MausBot's own panel and background
+worker can read: web pages and content scripts can't. Like other Chrome data, it's stored in your Chrome profile on
+disk.
+
+MausBot sends no usage analytics of its own. See [Privacy and usage data](analytics.md#mausbot-for-chrome).
+
+## The install warnings
+
+When you add MausBot, Chrome lists two things it can do:
+
+- **Access the page debugger backend**
+- **Read and change all your data on all websites**
+
+Both come from one permission, `debugger`. It's the only way an extension can click and type in a tab like a person,
+read pages in frames from other sites, take screenshots of a tab that isn't in front, and answer a page's own dialogs.
+Chrome doesn't let an extension ask for `debugger` later, so it's asked for at install. No other permission MausBot
+uses adds a warning.
+
+Installing MausBot doesn't let any bot use your Chrome. A bot gets a tab only through the two choices in
+[Give a bot access](#give-a-bot-access), and MausBot attaches only to those tabs. MausBot asks Chrome for access to
+other sites one at a time, when you click: This computer's server, your MausBot account, each place you open, and a page
+you add.
+
+## Limits
+
+These are known gaps in what MausBot can block:
+
+- **Downloads.** MausBot blocks the downloads it can see in a bot's tab, such as a link to a file that would be saved.
+  A link with a `download` attribute still saves its file to your Downloads folder, and so does a file the page makes
+  itself, as many **Export CSV** buttons do. When that happens, MausBot stops the bot and tells you. Check your
+  Downloads folder before you open the file.
+- **Names that point at private addresses.** For places other than This computer, MausBot blocks private addresses
+  before the request leaves Chrome. A public name that resolves to a private address, such as a name that points at your
+  router, still sends its request. Neither the page nor the bot sees the answer, but the request itself can change
+  something on that device.
+- **WebSockets.** A WebSocket to such a name isn't blocked at all.
+
+## Sign out and remove MausBot
+
+- **Sign out everywhere**, at the bottom of the panel, removes every sign-in from this copy of MausBot at once. It then
+  tells each place and your MausBot account. A place that's offline shows **Waiting for `<place>` to confirm the
+  sign-out**, and MausBot tries again each day until it does. After signing out, sign in again to use MausBot.
+- **Remove a copy from a place.** In the app, open **Settings → Devices** on that place. Each copy of MausBot is listed
+  as **MausBot (Chrome)**. Removing it ends all of that copy's sessions there. The panel then says **MausBot was removed
+  from this place**, and MausBot doesn't sign in there again until you do it yourself: connect it again in the app
+  (typing its code), click **Connect** on that place's own page, or sign in with your MausBot account.
+- **Remove a copy from your MausBot account.** Removing the device, or signing out of all devices, on your MausBot
+  account ends that copy's sessions on your Clouds and team Clouds. It also signs the desktop app out of your account,
+  which then signs that copy out of This computer too.
+
+A place whose session ends for another reason shows **Signed out from this place**, with **Sign in again** for places
+from your MausBot account.
+
+## Troubleshooting
+
+| What you see | What to do |
+| --- | --- |
+| **Update MausBot to use this place.** or **MausBot needs an update before bots here can use this Chrome.** | Chrome updates MausBot by itself. To update now, open `chrome://extensions`, turn on **Developer mode** and click **Update**. |
+| **This place needs an update before MausBot can use it.** | Update the app or the server that runs that place. |
+| **MausBot couldn't find the OpenMausBot app on this computer.** | Open the app, then click **Connect with the OpenMausBot app** again. |
+| **MausBot can't reach this place right now.** on This computer, another workspace on this computer, or a server the app reaches for you (such as one over SSH) | These places work only while the app runs. Open the app, then click **Try again**. |
+| **MausBot needs your permission to reach this place.** | Click again and allow Chrome's prompt. |
+| A place shows **Asleep** | Click **Wake**. MausBot never checks a sleeping Cloud by itself, so it stays asleep until you open it. |
+| **Chrome's debugging bar was closed, so no bot uses this Chrome.** | Clicking **Cancel** on Chrome's debugging bar stops every bot in this Chrome. Hand a tab to a bot again to go on. |
+| **MausBot isn't connected right now.** in a bot's browser profile in the app | Open the MausBot panel in Chrome and sign in to that place. |
+| **This place didn't read the page.** | The place is older than this version of MausBot. Update it to send pages with a message. |
+| **MausBot can't read this kind of page.** | MausBot reads websites only, not browser or extension pages. |
+| A bot says it can't use your Chrome | Check [Where it works](#where-it-works), that MausBot is signed in to that place, and that the conversation is your own. |
