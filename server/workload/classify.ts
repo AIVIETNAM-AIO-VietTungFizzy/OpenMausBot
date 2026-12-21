@@ -23,6 +23,8 @@ const WAITED_ON: Record<SideJob, boolean> = {
   "thread-title": false,
   // A person's /btw question, asked beside a chat and answered while they wait.
   "side-question": true,
+  // A new bot's quick actions, seen soon like its setup suggestions (side-jobs.ts SEEN_SOON).
+  "quick-actions": true,
 };
 
 export function sideJobWorkload(job: SideJob, botId: string): TurnWorkload {

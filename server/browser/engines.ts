@@ -26,6 +26,7 @@ import { cdpSink } from "./cookies/sinks.ts";
 import type { Download } from "./cdp/downloads.ts";
 import { isScriptCall, runBrowserScript, withScriptTool } from "./script-tool.ts";
 import { BrowserService, type BrowserTarget } from "./service.ts";
+import { extensionTarget as mausbotTarget, type ExtensionEngine } from "./extension/engine.ts";
 import { LiveV1 } from "./viewers/live-v1.ts";
 import { StreamV2, type StreamRequest } from "./viewers/stream-v2.ts";
 
@@ -126,8 +127,8 @@ export class ChromeEngine {
       dataDir: options.dataDir,
       host: options.host,
       platform,
-      binary: async () => {
-        const binary = await this.launcher.binary();
+      binary: async (profileVersion) => {
+        const binary = await this.launcher.binary(profileVersion);
         return { path: binary.path, identity: { ...binary.identity, product: binary.product } };
       },
       screen: () => (screen ??= displayScreen(options.host, { platform, env })),
@@ -277,13 +278,15 @@ export interface RuntimeRouterOptions {
   /** A tool call's answer as the bot gets it, from either engine. */
   annotate?(spec: BrowserSpawnSpec, result: unknown): unknown;
   /** The annotated answer, last, for what only the session's host knows about it. */
-  afterCall?(session: string, spec: BrowserSpawnSpec, result: unknown): unknown;
+  afterCall?(session: string, spec: BrowserSpawnSpec, result: unknown, params: unknown): unknown;
   /** Where a page action that failed is counted; the server's own log when unset. */
   inputLog?: BrowserInputLog;
   /** A tool call that failed or threw, awaited before its answer: the session's host may check where its browser runs. */
   failedCall?(session: string, spec: BrowserSpawnSpec): Promise<void>;
   /** Answers every tool call of an extension profile. Without it such a call is refused. */
   extension?: ExtensionTools;
+  /** The person's own Chrome through MausBot: its sessions run there, outside the egress gate and this server's room. */
+  mausbot?: Pick<ExtensionEngine, "agentRpc">;
 }
 
 const resultText = (result: unknown): string => {
@@ -307,10 +310,12 @@ export class RuntimeRouter {
   readonly #log: BrowserInputLog;
   readonly #failedCall: RuntimeRouterOptions["failedCall"];
   readonly #extension: RuntimeRouterOptions["extension"];
+  readonly #mausbot: RuntimeRouterOptions["mausbot"];
 
   constructor(old: BrowserRuntime, chrome: ChromeEngine, options: RuntimeRouterOptions = {}) {
     this.#failedCall = options.failedCall;
     this.#extension = options.extension;
+    this.#mausbot = options.mausbot;
     this.#log = options.inputLog ?? browserInputLog;
     this.#old = old;
     this.#chrome = chrome;
@@ -327,6 +332,15 @@ export class RuntimeRouter {
     if (extension) {
       if (this.#extension) return this.#extension.agentRpc(extension, method, params, beforeDispatch, ctx);
       return method === "tools/list" ? { tools: [] } : { isError: true, content: [{ type: "text", text: NO_EXTENSION }] };
+    }
+    if (mausbotTarget(session, spec)) {
+      if (!this.#mausbot) return { isError: true, content: [{ type: "text", text: "Bots here can't use the person's Chrome." }] };
+      const result = await this.#mausbot.agentRpc(session, method, params, beforeDispatch, ctx);
+      const action = method === "tools/call" ? pageAction((params as { name?: unknown } | null)?.name) : null;
+      if (action && (result as { isError?: unknown } | null)?.isError === true) {
+        this.#log.record({ who: "bot", reason: botReason(resultText(result)), what: action, engine: "extension", transport: "tools", session });
+      }
+      return result;
     }
     const target = chromeTarget(session, spec);
     // A script's steps come back through here one by one, each an ordinary call with this call's own gates, lane and
@@ -371,11 +385,12 @@ export class RuntimeRouter {
       await this.#failedCall?.(session, spec).catch(() => undefined);
     }
     const annotated = this.#annotate ? this.#annotate(spec, result) : result;
-    return this.#afterCall ? this.#afterCall(session, spec, annotated) : annotated;
+    return this.#afterCall ? this.#afterCall(session, spec, annotated, params) : annotated;
   }
 
   previewFrame<T>(session: string, capture: () => Promise<T>, spec: { command: string; args?: readonly string[] }): Promise<T | { png: string; format: "jpeg" }> {
     if (extensionTarget(session, spec)) return Promise.reject(Object.assign(new Error(NOT_ON_EXTENSION), { status: 409 }));
+    if (mausbotTarget(session, spec)) return Promise.reject(new Error("The person's Chrome has no preview here."));
     return chromeTarget(session, spec) ? this.#chrome.service.previewFrame(session) : this.#old.previewFrame(session, capture);
   }
 
@@ -403,13 +418,13 @@ export class RuntimeRouter {
 
   /** The new engine closes its own idle browsers. */
   closeIfIdle(session: string, idleMs: number, spec?: Spec & { args?: readonly string[] }): Promise<boolean> {
-    if (chromeTarget(session, spec) || extensionTarget(session, spec)) return Promise.resolve(false);
+    if (chromeTarget(session, spec) || extensionTarget(session, spec) || mausbotTarget(session, spec)) return Promise.resolve(false);
     return this.#old.closeIfIdle(session, idleMs, spec ? { command: spec.command, args: spec.args ?? [], env: spec.env } : undefined);
   }
 
   /** Closes a session's browser now unless a call, an agent or a person is using it. */
   closeUnused(session: string, spec: Spec & { args?: readonly string[] }): Promise<boolean> {
-    if (extensionTarget(session, spec)) return Promise.resolve(false);
+    if (extensionTarget(session, spec) || mausbotTarget(session, spec)) return Promise.resolve(false);
     if (chromeTarget(session, spec)) return this.#chrome.service.closeUnused(session);
     return this.#old.closeIfIdle(session, 1, { command: spec.command, args: spec.args ?? [], env: spec.env });
   }
